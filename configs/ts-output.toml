@@ -5,6 +5,10 @@ name = "Mux TS"
 standard = "ts"
 ts_rate = 31_668_449
 output = "udp://239.1.1.1:1234"
+# what the modulator sends, announced in the NIT so that TVs find it by automatic scan:
+# delivery = "dvbt" with channel = 21 (or frequency = 474_000_000) and its bandwidth, mode, constellation,
+# code_rate, guard; "dvbc" with symbol_rate and constellation; "dvbt2" with bandwidth, guard, fft
+# (ts_rate then optional for dvbt and dvbc: computed from them)
   [[carrier.service]]
   name = "Mire"
   source = "lavfi:smptehdbars=size=1920x1080:rate=25"

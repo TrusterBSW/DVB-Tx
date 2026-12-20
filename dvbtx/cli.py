@@ -123,7 +123,8 @@ def cmd_epg(a):
     from . import epg as epgmod
     plan = load_plan(a)
     e = plan.cfg["epg"]
-    store = epgmod.EpgStore(e.get("dir"), e.get("urls"), plan.services, plan.tz, int(e["days"]))
+    store = epgmod.EpgStore(e.get("dir"), e.get("urls"), plan.services, plan.tz, int(e["days"]),
+                            int(e["url_refresh_s"]), cfgmod.manual_path(plan.cfg, plan.config_path))
     store.refresh(force=True)
     now = dt.datetime.now(dt.timezone.utc)
     for s in plan.services:

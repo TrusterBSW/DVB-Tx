@@ -97,9 +97,10 @@ class SiManager:
 
     def _delivery(self, car):
         p = car.params
-        if car.standard == "dvbc":
+        std = p.get("delivery", "none") if car.standard == "ts" else car.standard   # ts: what its modulator sends
+        if std == "dvbc":
             return si.cable_delivery(car.frequency, p["symbol_rate"], p["constellation"])
-        if car.standard == "dvbt2":
+        if std == "dvbt2":
             return si.t2_delivery(int(p.get("t2_system_id", 0x8001)), car.frequency, float(p.get("bandwidth", 8e6)),
                                   p.get("guard", "1/128"), p.get("fft", "32k"), car.cell_id,
                                   unspecified=not self.net["frequency_in_nit"])
@@ -113,7 +114,7 @@ class SiManager:
             return si.satellite_delivery(car.sat_frequency, p["symbol_rate"],
                                          p["code_rate"], p.get("polarization", "h"), False, "qpsk",
                                          float(p.get("rolloff", 0.35)), float(p.get("orbital", 19.2)))
-        if car.standard == "dvbt" or (car.standard == "ts" and car.frequency and "constellation" in p):
+        if std == "dvbt":
             return si.terrestrial_delivery(car.frequency, p.get("bandwidth", 8_000_000), p.get("constellation", "64qam"),
                                            p.get("code_rate", "7/8"), p.get("guard", "1/32"), p.get("mode", "8k"),
                                            unspecified=not self.net["frequency_in_nit"])
@@ -506,8 +507,9 @@ class Supervisor:
         self.engine_bin = find_engine(self.cfg)
         self.ini = os.path.join(self.work, "engine.ini")
         epg = self.cfg["epg"]
+        # always there: the programmes entered by hand from the page need no folder nor URL
         self.store = epgmod.EpgStore(epg.get("dir"), epg.get("urls"), plan.services, plan.tz, int(epg["days"]),
-                                     int(epg["url_refresh_s"])) if (epg.get("dir") or epg.get("urls")) else None
+                                     int(epg["url_refresh_s"]), cfgmod.manual_path(self.cfg, plan.config_path))
         self.detected = {}
         self.si = SiManager(plan, self.si_dir, self.store, self.detected)
         self.ingest = [IngestProc(i, plan) for i in plan.inputs]
@@ -984,6 +986,100 @@ class Supervisor:
         self.si.next_sched = 0
         self.si.tick(force=True)
 
+    # ---------------------------------------------------------------- the programme guide (Guide TV tab)
+
+    def _epg_written(self):
+        """the EIT rewritten after the events changed"""
+        now = dt.datetime.now(UTC)
+        self.si.write_pf(now)
+        if self.cfg["epg"].get("schedule", True):
+            self.si.write_schedule(now)
+
+    def _epg_setup(self, cfg, fetch=True):
+        """[epg] sources applied while running: the folder, URLs, depth and file of the programmes by hand"""
+        epg = cfg["epg"]
+        self.store.tz = self.plan.tz
+        self.store.reconfigure(epg.get("dir"), epg.get("urls"), int(epg["days"]), int(epg["url_refresh_s"]),
+                               cfgmod.manual_path(cfg, self.plan.config_path))
+        try:
+            self.store.refresh(force=fetch)
+        except Exception as e:                          # noqa: BLE001 - a broken EPG must not stop the TV
+            log.warning("EPG: %s", e)
+        self._epg_written()
+
+    def epg_view(self):
+        """sources, channels and how each one is matched, the guide's channels, the settings"""
+        st, now = self.store, dt.datetime.now(UTC)
+        with st.lock:
+            matches, sources, chans = dict(st.matches), list(st.sources), dict(st.channels)
+            errors, loaded = list(st.errors), st.loaded_at
+        try:
+            progs = st.manual.load()
+            manual_err = None
+        except (OSError, ValueError) as e:
+            progs, manual_err = [], str(e)
+        per = collections.Counter(p.get("sid") for p in progs)
+        svcs = []
+        for c in self.plan.carriers:
+            for s in c.services:
+                evs = st.events(s.sid)
+                pres, fol, _ = epgmod.present_following(evs, now)
+                svcs.append({"sid": s.sid, "name": s.name, "lcn": s.lcn, "carrier": c.name, "epg_id": s.epg_id,
+                             "match": matches.get(s.sid), "events": len(evs), "manual": per.get(s.sid, 0),
+                             "now": pres and {"title": pres.get("title"), "start": pres["start"],
+                                              "duration": pres["duration"]},
+                             "next": fol and {"title": fol.get("title"), "start": fol["start"]}})
+        epg = self.cfg["epg"]
+        return {"settings": {k: epg.get(k) for k in ("dir", "urls", "url_refresh_s", "days", "schedule")},
+                "manual_file": st.manual.path, "manual_error": manual_err, "editable": bool(self.plan.config_path),
+                "loaded_at": loaded, "errors": errors[-10:], "sources": sources, "services": svcs,
+                "channels": sorted(({"id": k, **v} for k, v in chans.items()),
+                                   key=lambda x: epgmod._norm((x["names"] or [x["id"]])[0])),
+                "categories": [{"code": c, "name": n} for c, n in epgmod.CATEGORIES],
+                "timezone": self.cfg["network"]["timezone"]}
+
+    def epg_settings(self, changes):
+        """[epg] sources changed from the page: saved in the file and applied at once (no restart)"""
+        res = self.draft().update_section("epg", confedit.EPG_KEYS, changes)
+        if res.get("saved"):
+            doc = self.draft().doc()
+            new_cfg, _ = self._validate_text(self.draft().text())
+            for k in cfgmod.EPG_LIVE_KEYS:
+                self.cfg["epg"][k] = new_cfg["epg"][k]
+            self.applied_doc.setdefault("epg", {})
+            for k in cfgmod.EPG_LIVE_KEYS:              # not a pending change: it runs already
+                if k in doc.get("epg", {}):
+                    self.applied_doc["epg"][k] = doc["epg"][k]
+                else:
+                    self.applied_doc["epg"].pop(k, None)
+            log.info("EPG settings changed from the web page: %s", ", ".join(sorted(changes)))
+            self._epg_setup(self.cfg)
+        return dict(res, events=sum(len(self.store.events(s.sid)) for s in self.plan.services))
+
+    def epg_manual(self, op, pid=None, entry=None):
+        """a programme entered by hand added, changed or removed; the EIT follows at once"""
+        try:
+            e = self.store.manual.change(op, pid, entry, {s.sid for s in self.plan.services})
+        except epgmod.ManualError as ex:
+            raise chmod.ChannelError(str(ex)) from ex
+        if op != "remove":
+            svc = next(s for s in self.plan.services if s.sid == e["sid"])
+            log.info("EPG: programme %s %s on %s, %s", e["title"], "added" if op == "add" else "changed", svc.name, e["start"])
+        else:
+            log.info("EPG: programme %s removed", e.get("title"))
+        try:
+            self.store.refresh(remap=True)
+        except Exception as ex:                         # noqa: BLE001
+            log.warning("EPG: %s", ex)
+        self._epg_written()
+        return {"id": e["id"], "saved": True}
+
+    def epg_manual_list(self):
+        try:
+            return {"programmes": self.store.manual.load()}
+        except (OSError, ValueError) as e:
+            raise chmod.ChannelError(f"{self.store.manual.path}: {e}") from e
+
     # ---------------------------------------------------------------- channels while running
 
     def call(self, fn, timeout=120):
@@ -1168,6 +1264,7 @@ class Supervisor:
         new_plan.config_path = self.plan.config_path
         doc = tomllib.loads(text)
         changes = confedit.diff(self.applied_doc, doc)
+        old_epg = {k: self.cfg["epg"].get(k) for k in cfgmod.EPG_LIVE_KEYS}
         if confedit.needs_restart(self.applied_doc, doc):
             old_cfg, old_plan = self.cfg, self.plan
             self.restart_plan(new_cfg, new_plan)
@@ -1181,6 +1278,8 @@ class Supervisor:
             res = {"restarted": True}
         else:
             res = dict(self._apply(new_cfg, new_plan, save=False), restarted=False)
+        if {k: self.cfg["epg"].get(k) for k in cfgmod.EPG_LIVE_KEYS} != old_epg:
+            self._epg_setup(self.cfg)                  # the EPG sources: read again, no restart
         self.applied_doc = doc
         log.info("configuration applied: %d change(s)%s", len(changes), ", transmission restarted" if res["restarted"] else "")
         return dict(res, detail=changes)
@@ -1274,7 +1373,7 @@ class Supervisor:
         self.plan, self.cfg = new_plan, new_cfg
         new_plan.cfg = new_cfg
         if self.store:
-            self.store.services = new_plan.services
+            self.store.services, self.store.tz = new_plan.services, new_plan.tz
             try:
                 self.store.refresh(remap=True)
             except Exception as e:                          # noqa: BLE001

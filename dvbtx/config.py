@@ -21,7 +21,7 @@ DEFAULTS = {
         "sdt_other": False, "nit_period_ms": 2000, "sdt_period_ms": 1000,
     },
     "epg": {"dir": "", "urls": [], "url_refresh_s": 3600, "days": 7, "pf_cycle_ms": 1000,
-            "schedule_cycle_ms": 10000, "schedule": True},
+            "schedule_cycle_ms": 10000, "schedule": True, "manual": ""},
     "web": {"listen": "127.0.0.1:8080", "enabled": True, "token": "", "allow_exec_sources": False,
             "preview_max_live": 4, "preview_thumbnails": True, "preview_thumb_every_s": 60},
     "monitoring": {"tsduck": "auto", "interval": 5, "export": [], "stats_export": [], "tsp": "tsp"},
@@ -75,7 +75,10 @@ STD_KEYS = {"dvbt": ("bandwidth", "mode", "constellation", "code_rate", "guard")
                       "network_id", "t2_system_id", "t2_frames"),
             "dvbs2": ("modulation", "code_rate", "symbol_rate", "rolloff", "pilots", "frame", "gold_code",
                       "polarization", "orbital", "lnb_lo"),
-            "ts": ("ts_rate", "bandwidth", "mode", "constellation", "code_rate", "guard")}
+            "ts": ("ts_rate", "delivery", "bandwidth", "mode", "constellation", "code_rate", "guard", "symbol_rate",
+                   "fft", "t2_system_id")}
+# what a "ts" carrier announces in the NIT for the external modulator (its delivery system descriptor)
+TS_DELIVERIES = ("auto", "dvbt", "dvbt2", "dvbc", "none")
 CARRIER_COMMON_KEYS = ("name", "radio", "standard", "frequency", "channel", "tsid", "onid", "gain_db", "cell_id",
                        "synth", "si_reserve", "monitor", "output", "enabled")
 
@@ -314,6 +317,58 @@ class Plan:
         return self.cfg["work_dir"]
 
 
+def _ts_delivery(params, given, freq, what, freq_in_nit=True):
+    """resolve and check the delivery system a "ts" carrier announces (params["delivery"]); given: the keys
+    written in its table (the DVB-T defaults of the others do not fit DVB-C or DVB-T2); freq_in_nit false:
+    the DVB-T/T2 frequency is not written (0xFFFFFFFF, as the French DTT), so not needed"""
+    from . import si
+    d = str(params.get("delivery", "auto")).lower()
+    if d not in TS_DELIVERIES:
+        raise ConfigError(f"{what}: delivery must be {', '.join(TS_DELIVERIES)}, not {params.get('delivery')!r}")
+    if d == "auto":
+        d = "dvbt" if freq > 0 or not freq_in_nit else "none"
+    if d != "none" and freq <= 0 and (freq_in_nit or d == "dvbc"):
+        raise ConfigError(f"{what}: delivery = \"{d}\" needs the frequency (or channel) the modulator sends it on"
+                          + ("" if d == "dvbc" else ", or [network] frequency_in_nit = false (0xFFFFFFFF in the NIT)"))
+    keep = {"dvbt": ("bandwidth", "mode", "constellation", "code_rate", "guard"),
+            "dvbc": ("constellation", "symbol_rate"),
+            "dvbt2": ("bandwidth", "guard", "fft", "t2_system_id"), "none": ()}[d]
+    for k in [k for k in params if k not in keep and k != "ts_rate"]:
+        del params[k]
+    params["delivery"] = d
+
+    def check(key, table, label):
+        v = params[key]
+        if (int(v) if key == "bandwidth" else str(v).lower()) not in table:
+            raise ConfigError(f"{what}: {label} {key} {v!r} is not possible (" +
+                              ", ".join(f"{k / 1e6:g} MHz" if key == "bandwidth" else k for k in table) + ")")
+        if key != "bandwidth":
+            params[key] = str(v).lower()
+
+    if d == "dvbt":
+        for k, t in (("bandwidth", si._T_BW), ("mode", si._T_MODE), ("constellation", si._T_CONST),
+                     ("code_rate", si._T_CR), ("guard", si._T_GI)):
+            check(k, t, "DVB-T")
+    elif d == "dvbc":
+        if "constellation" not in given:
+            params["constellation"] = "256qam"
+        params["symbol_rate"] = float(_num(params.get("symbol_rate", 6_900_000), f"{what} symbol_rate"))
+        check("constellation", si._C_MOD, "DVB-C")
+    elif d == "dvbt2":
+        if "guard" not in given:
+            params["guard"] = "1/128"
+        params.setdefault("fft", "32k")
+        params["t2_system_id"] = int(params.get("t2_system_id", 0x8001))
+        check("bandwidth", si._T2_BW, "DVB-T2")
+        check("guard", si._T2_GI, "DVB-T2")
+        check("fft", si._T2_MODE, "DVB-T2")
+    if "ts_rate" not in params:
+        if d not in ("dvbt", "dvbc"):
+            raise ConfigError(f"{what}: ts_rate is required" + (" (with delivery = \"dvbt2\" it depends on "
+                              "parameters the NIT does not carry)" if d == "dvbt2" else ""))
+        params["ts_rate"] = capacity.rate(d, **params)
+
+
 def channel_frequency(ch, band="eu"):
     """European UHF (21-69) / VHF band III (5-12) channel centre frequency."""
     ch = int(ch)
@@ -464,9 +519,45 @@ def _smooth_size(n, multiple):
         m += multiple
 
 
+# [epg] settings applied while running (the EPG read again), without restarting the transmission
+EPG_LIVE_KEYS = ("dir", "urls", "url_refresh_s", "days", "manual")
+
+
+def check_epg(epg):
+    """[epg]: the settings the page edits, checked"""
+    urls = epg.get("urls")
+    if isinstance(urls, str):
+        urls = epg["urls"] = [urls] if urls.strip() else []
+    if not isinstance(urls, list) or not all(isinstance(u, str) for u in urls):
+        raise ConfigError("epg.urls: a list of addresses, [\"https://...\"]")
+    for u in urls:
+        if not re.match(r"(https?|file)://\S+$", u.strip()):
+            raise ConfigError(f"epg.urls: {u!r} is not an http://, https:// or file:// address")
+    try:
+        days, refresh = int(epg["days"]), int(epg["url_refresh_s"])
+    except (TypeError, ValueError):
+        raise ConfigError("epg.days and epg.url_refresh_s: numbers") from None
+    if not 1 <= days <= 14:
+        raise ConfigError("epg.days: 1 to 14 days")
+    if refresh < 60:
+        raise ConfigError("epg.url_refresh_s: 60 s at least")
+    for k in ("dir", "manual"):
+        if not isinstance(epg.get(k) or "", str):
+            raise ConfigError(f"epg.{k}: a path")
+
+
+def manual_path(cfg, config_path):
+    """the file of the programmes entered by hand: epg.manual, else epg-manual.json beside the configuration"""
+    m = str(cfg["epg"].get("manual") or "")
+    if m:
+        return m if os.path.isabs(m) or not config_path else os.path.join(os.path.dirname(os.path.abspath(config_path)), m)
+    return os.path.join(os.path.dirname(os.path.abspath(config_path)), "epg-manual.json") if config_path else None
+
+
 def build(cfg):
     """Validates the configuration and computes everything the engine and ingest need."""
     net = cfg["network"]
+    check_epg(cfg["epg"])
     try:
         tz = ZoneInfo(net["timezone"])
     except Exception as e:
@@ -504,7 +595,10 @@ def build(cfg):
             sn = str(rr["serial"] or "").strip()
             if sn and not devices.BOARD_ID_RE.fullmatch(sn):
                 raise ConfigError(f"radio {r_.name}: serial {sn!r}: letters, digits, ., - and _ only")
-            r_.serial = sn                  # its mDNS id (MAC), host or service name, to pick one board
+            if re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", sn):     # an IP typed in the wrong key: mDNS never names a board so
+                raise ConfigError(f"radio {r_.name}: serial = \"{sn}\" is an IP address: give it as address = \"{sn}\" "
+                                  f"(serial picks one board among those found by mDNS)")
+            r_.serial = sn                 # its mDNS id (MAC), host or service name, to pick one board
         else:
             _bind_serial(radios[-1], rr["serial"])
     for k, r in enumerate(radios):
@@ -559,6 +653,8 @@ def build(cfg):
                 params[k] = _num(params[k], f"carrier {ci} {k}")
         if "bandwidth" in params:
             params["bandwidth"] = int(params["bandwidth"])
+        if std == "ts":
+            _ts_delivery(params, c, freq, f"carrier {ci} ({cc.get('name', '')})", net["frequency_in_nit"])
         try:
             ts_rate = capacity.rate(std, **params)
         except (capacity.CapacityError, KeyError) as e:
@@ -1177,6 +1273,16 @@ def describe(plan):
                      f"{p['frame']} frames, pilots {'on' if p['pilots'] else 'off'}")
         elif c.standard == "dvbs":
             desc_ = f"DVB-S QPSK {p['code_rate']} {p['symbol_rate'] / 1e6:g} Msym/s rolloff {p.get('rolloff', 0.35)}"
+        elif c.standard == "ts":
+            d = p.get("delivery", "none")
+            desc_ = "TS, no delivery descriptor in the NIT" if d == "none" else (
+                "TS, NIT: " + {"dvbt": lambda: f"DVB-T {p['mode']} {p['constellation']} {p['code_rate']} GI {p['guard']}"
+                                               f" {p['bandwidth'] / 1e6:g} MHz",
+                               "dvbc": lambda: f"DVB-C {p['constellation']} {p['symbol_rate'] / 1e6:g} Msym/s",
+                               "dvbt2": lambda: f"DVB-T2 {p['fft']} GI {p['guard']} {p['bandwidth'] / 1e6:g} MHz, "
+                                                f"T2 system {p['t2_system_id']:#06x}"}[d]()
+                + (f" at {c.frequency / 1e6:.3f} MHz" if d == "dvbc" or plan.cfg["network"]["frequency_in_nit"]
+                   else ", frequency 0xFFFFFFFF (not given)"))
         else:
             desc_ = c.standard
         out.append(f"carrier {c.index} {c.name!r}: {desc_}, {where}, TSID {c.tsid}, useful rate "

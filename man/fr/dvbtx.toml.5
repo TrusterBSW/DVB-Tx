@@ -1,6 +1,6 @@
 .\" -*- coding: UTF-8 -*-
 .nr HY 0
-.TH DVBTX.TOML 5 2026-11-08 "dvbtx 0.3.1" "manuel dvbtx"
+.TH DVBTX.TOML 5 2026-12-20 "dvbtx 0.3.2" "manuel dvbtx"
 .SH NOM
 dvbtx.toml \- fichier de configuration de l'émetteur DVB dvbtx
 .SH SYNOPSIS
@@ -177,7 +177,8 @@ française)\~; 0\~: aucun.
 .TP
 \fBfrequency_in_nit\fR (booléen\~; défaut true)
 false\~: centre_frequency à 0xFFFFFFFF dans les descripteurs de distribution terrestre (DVB\-T, DVB\-T2),
-comme le fait la TNT française.
+comme le fait la TNT française (profil de signalisation de l'Arcom V4, tableau 19\~: valeur fixe,
+«\~à ne pas prendre en compte\~»\~; le récepteur garde la fréquence où il a trouvé le multiplex).
 .TP
 \fBsdt_other\fR (booléen\~; défaut false)
 Envoyer aussi la SDT other (les chaînes des autres multiplex) sur chaque multiplex.
@@ -189,11 +190,24 @@ Période de répétition de la NIT.
 Période de répétition de la SDT.
 .SH [epg]
 Guide des programmes\~: EIT présent/suivant et EIT schedule.
-Le guide n'est lu que si
-.B dir
-ou
-.B urls
-est renseigné.
+Il vient des guides XMLTV ou EIT TSDuck
+.RB ( dir ,
+.BR urls )
+et des programmes saisis à la main
+.RB ( manual )\~;
+un programme saisi remplace, sur sa chaîne, ceux du guide qu'il chevauche.
+L'onglet Guide TV de la page web règle
+.BR urls ,
+.BR dir ,
+.B days
+et
+.BR url_refresh_s ,
+le
+.B epg_id
+de chaque chaîne, et les programmes saisis\~: enregistrés et appliqués tout de suite, sans
+redémarrer l'émission. Ces quatre clés, et
+.BR manual ,
+changées dans le fichier, sont aussi appliquées sans redémarrage.
 .TP
 \fBdir\fR (chaîne\~; défaut "")
 Dossier dont les fichiers XMLTV
@@ -208,14 +222,25 @@ Le paquet utilise
 .IR /var/lib/dvbtx/epg .
 .TP
 \fBurls\fR (liste de chaînes\~; défaut [])
-URL XMLTV téléchargées toutes les
+URL XMLTV (http://, https://, file://, fichiers .gz compris) téléchargées toutes les
 .BR url_refresh_s .
+Une URL injoignable est signalée\~; le dernier guide qu'elle a donné reste utilisé.
 .TP
 \fBurl_refresh_s\fR (entier\~; défaut 3600)
-Période des téléchargements des URL.
+Période des téléchargements des URL, 60 s au moins.
 .TP
 \fBdays\fR (entier\~; défaut 7)
-Profondeur de l'EIT schedule.
+Profondeur de l'EIT schedule, 1 à 14 jours.
+.TP
+\fBmanual\fR (chaîne\~; défaut "")
+Fichier JSON des programmes saisis à la main (onglet Guide TV, ou l'API
+.BR /api/epg/manual )\~:
+une fois, tous les jours, du lundi au vendredi, le week\-end ou chaque semaine, avec titre, sous\-titre,
+description, catégorie et âge conseillé. Vide\~:
+.I epg\-manual.json
+à côté du fichier de configuration (dans un conteneur, le dossier monté
+.IR /etc/dvbtx ,
+gardé). Un chemin relatif part du dossier du fichier de configuration.
 .TP
 \fBschedule\fR (booléen\~; défaut true)
 Envoyer l'EIT schedule\~; l'EIT présent/suivant est toujours envoyée.
@@ -1246,18 +1271,70 @@ Le LNB pour lequel la TV est réglée.
 ici), comme le calcule une TV réglée pour un LNB universel\~; ou l'oscillateur d'un LNB simple, en Hz.
 .SS standard = \(dqts\(dq
 .TP
-\fBts_rate\fR (bit/s, obligatoire)
+\fBts_rate\fR (bit/s\~; obligatoire sauf si delivery vaut dvbt ou dvbc)
 Débit exact du multiplex, paquets nuls compris, les PCR étant réhorodatés selon ce débit.
+Sans elle, le débit utile des paramètres DVB\-T ou DVB\-C ci\-dessous.
 .TP
 \fBoutput\fR (obligatoire)
 Voir plus haut.
-.PP
-Avec une clé
+.TP
+\fBdelivery\fR ("auto", "dvbt", "dvbt2", "dvbc" ou "none"\~; défaut "auto")
+Ce qu'émet le modulateur externe, annoncé dans la NIT (son descripteur de système de distribution)
+pour que les récepteurs trouvent le multiplex par recherche automatique et s'accordent sur les autres
+multiplex du réseau.
+Il faut la
 .B frequency
-(ou
-.BR channel ),
-les clés DVB\-T ci\-dessus décrivent le descripteur de distribution terrestre de la NIT pour un
-modulateur externe.
+(ou le
+.BR channel )
+sur laquelle le modulateur l'émet, sauf en DVB\-T et DVB\-T2 avec
+.B "[network] frequency_in_nit = false"
+(la fréquence n'est alors pas écrite).
+.B auto
+vaut
+.B dvbt
+avec une fréquence ou avec
+.BR "frequency_in_nit = false" ,
+.B none
+sinon.
+Les clés de chaque valeur, vérifiées à la lecture du fichier\~:
+.RS
+.TP
+.B dvbt
+.BR bandwidth ,
+.BR mode ,
+.BR constellation ,
+.BR code_rate ,
+.B guard
+comme pour
+.B standard = \(dqdvbt\(dq
+(défauts 8 MHz, 8k, 64qam, 7/8, 1/32).
+.TP
+.B dvbc
+.B constellation
+(16qam à 256qam\~; défaut 256qam) et
+.B symbol_rate
+(défaut 6,9 MBd).
+.TP
+.B dvbt2
+.B bandwidth
+(défaut 8 MHz),
+.B guard
+(défaut 1/128),
+.B fft
+(défaut 32k),
+.B t2_system_id
+(défaut 0x8001) et
+.B cell_id
+(défaut 0).
+.B ts_rate
+est obligatoire\~: il dépend de paramètres que la NIT ne porte pas.
+.TP
+.B none
+Aucun descripteur de distribution.
+.RE
+.IP
+.B "[network] frequency_in_nit = false"
+écrit 0xFFFFFFFF à la place des fréquences DVB\-T et DVB\-T2\~; celle du DVB\-C est toujours écrite.
 .SH [[carrier.service]]
 Une table par service (chaîne) du multiplex qui la précède.
 .TP

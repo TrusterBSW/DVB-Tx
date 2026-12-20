@@ -75,8 +75,8 @@ curl -fsSL https://raw.githubusercontent.com/TrusterBSW/DVB-Tx/main/install.sh |
 Or by hand:
 
 ```bash
-wget https://github.com/TrusterBSW/DVB-Tx/raw/main/releases/dvbtx_0.3.1_amd64.deb
-sudo apt install ./dvbtx_0.3.1_amd64.deb
+wget https://github.com/TrusterBSW/DVB-Tx/raw/main/releases/dvbtx_0.3.2_amd64.deb
+sudo apt install ./dvbtx_0.3.2_amd64.deb
 sudo apt install streamlink yt-dlp      # optional: HLS without stalls, YouTube and Twitch sources
 ```
 
@@ -219,6 +219,17 @@ dvbtx`, without a restart. TSDuck EIT XML
 files work too (matched by service_id).
 `dvbtx epg` shows, for each channel, how many events it got and what is on now and next.
 Every key: `man 5 dvbtx.toml`, section `[epg]`.
+
+The **Guide TV** tab of the web page does all this without editing the file, and without cutting the
+transmission:
+
+- the URLs of the XMLTV guides, the folder, the number of days, with the state of each source;
+- for each channel, the guide's channel whose programme it takes (by its name, or chosen in the list);
+- the programme of a channel day by day;
+- programmes entered by hand, once or repeated (every day, Monday to Friday, the weekend, every
+  week), with description, category and advised age. On their channel they take the place of the
+  guide's programmes they overlap: handy for a looping channel, one without guide, or to correct a
+  programme. Kept in `epg-manual.json`, beside the configuration file.
 
 ## Changing channels on air
 

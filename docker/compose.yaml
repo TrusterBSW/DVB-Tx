@@ -1,0 +1,23 @@
+# docker compose -f docker/compose.yaml up -d --build
+services:
+  dvbtx:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      # apt reaches the mirrors even on a daemon running with "iptables": false
+      network: host
+    image: dvbtx
+    container_name: dvbtx
+    # UDP straight to the edgeQAM boards, web page on the host's port 8080
+    network_mode: host
+    # /run/dvbtx (engine.ini, SI tables, fifos): empty at every start
+    tmpfs:
+      - /run
+    volumes:
+      # the folder, not the file: dvbtx.toml is created there at the first start
+      - ./config:/etc/dvbtx
+    # real-time priority of the engine threads (best effort, it runs without)
+    ulimits:
+      rtprio: 99
+    restart: unless-stopped
+    stop_grace_period: 20s

@@ -10,3 +10,6 @@ __pycache__/
 # built packages published in releases/ (packaging/build-all-debs.sh writes dist/)
 !/releases/*.deb
 /.claude/
+
+# docker compose: configuration created at the first start
+/docker/config/

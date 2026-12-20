@@ -1,4 +1,4 @@
-.TH DVBTX-WEB 7 2026-11-08 "dvbtx 0.3.1" "dvbtx manual"
+.TH DVBTX-WEB 7 2026-12-20 "dvbtx 0.3.2" "dvbtx manual"
 .SH NAME
 dvbtx-web \- the dvbtx monitoring and control web page and its HTTP API
 .SH DESCRIPTION
@@ -134,7 +134,7 @@ differs between the file and what runs, with the buttons
 .B Pending changes and Apply
 below.
 .SS Tabs and anchors
-Five tabs, each with an anchor that can be put in the address:
+Six tabs, each with an anchor that can be put in the address:
 .TP
 .B #etat
 \(lqTableau de bord\(rq, the dashboard (radios, machine load, multiplexes).
@@ -144,6 +144,10 @@ Five tabs, each with an anchor that can be put in the address:
 .TP
 .B #sources
 \(lqSources\(rq, the ingest processes and GPU transcoding.
+.TP
+.B #epg
+\(lqGuide TV\(rq, the programme guide: its sources, how each channel is matched, the
+programme of a day, the programmes entered by hand.
 .TP
 .B #config
 \(lqConfiguration\(rq, the configuration file: network, radios, multiplexes,
@@ -543,6 +547,51 @@ Live views and TS streams together are limited to
 .B web.preview_max_live
 (4 by default); one more is answered with status 503.
 Thumbnails do not count.
+.SS Guide TV tab
+The programme guide sent to the TVs (EIT present/following and schedule).
+Everything set there is saved and applied at once, without restarting the transmission nor going
+through the pending changes.
+.TP
+.B Sources du guide
+the XMLTV guides to fetch (one URL per line: ErsatzTV, Tunarr, Jellyfin, an IPTV provider...), the
+watched folder, the number of days of programmes sent and the period of the fetches
+.RB ( epg.urls ,
+.BR epg.dir ,
+.BR epg.days ,
+.BR epg.url_refresh_s ).
+\(lqEnregistrer et charger\(rq writes these keys in the file and reads the guide;
+\(lqRetélécharger maintenant\(rq reads it again.
+The table of sources gives for each one its format, channels, programmes, the time of the fetch,
+or its error (the last guide received stays in use).
+.TP
+.B Chaînes
+for each channel, the guide's channel whose programme it takes: \(lqauto\(rq (by its name), a
+channel chosen in the list (the channel's
+.BR epg_id ,
+applied as by
+.BR "PATCH /api/channels" ),
+or \(lqaucun\(rq (programmes entered by hand only); the number of programmes, now and next.
+.TP
+.B Programme
+the programmes of a channel for one day; the current one is highlighted, those entered by hand
+carry \(lqsaisi\(rq.
+Clicking one entered by hand opens it for a change; clicking one of the guide opens a programme
+by hand prefilled (same time, same duration) that will take its place.
+.TP
+.B Programmes saisis
+the list of the programmes entered by hand, every channel.
+.PP
+A programme entered by hand has a channel, a title, an optional subtitle and description, a start
+date and time (in the
+.B network.timezone
+zone), a duration, a repeat (once, every day, Monday to Friday, the weekend, every week on the same
+day) with an optional last date, a category and an advised age.
+On its channel it takes the place of the guide's programmes it overlaps.
+Changing or removing a repeated programme applies to all its broadcasts.
+They are kept in
+.B epg.manual
+.RI ( epg\-manual.json
+beside the configuration file by default).
 .SS Configuration tab
 The configuration tab edits the configuration file
 .BR dvbtx.toml (5).
@@ -761,9 +810,29 @@ JSON report of multiplex
 .IR n ;
 404 \(lqno report\(rq when TSDuck is off or has not reported yet.
 .TP
+.B GET /api/epg
+the programme guide:
+\fB{"settings", "sources", "services", "channels", "categories", "errors", "loaded_at",
+"manual_file", "editable", "timezone"}\fP;
+.B services
+gives for each channel its
+.BR epg_id ,
+its match
+\fB{"id", "how": "epg_id"|"name"|"service_id", "source"}\fP
+(or null), its numbers of programmes and of programmes by hand, now and next;
+.BR channels ,
+the channels of the XMLTV guides
+\fB[{"id", "names", "source", "programmes"}]\fP.
+.TP
 .BI "GET /api/epg/" sid
-the EPG events of a service (at most 200):
-\fB[{"event_id", "start", "duration", "title", "subtitle"}]\fP.
+the EPG events of a service (at most 1000):
+\fB[{"event_id", "start", "duration", "title", "subtitle", "description", "content", "rating",
+"origin": "guide"|"manual", "manual_id"}]\fP.
+.TP
+.B GET /api/epg/manual
+the programmes entered by hand:
+\fB{"programmes": [{"id", "sid", "title", "subtitle", "description", "start", "duration",
+"repeat", "until", "content", "age"}]}\fP.
 .TP
 .BI "GET /api/devices?driver=" d "\fR[\fP&radio=" i \fR]\fP
 the devices of a driver plugged in, as
@@ -994,6 +1063,35 @@ With
 .BR "POST /api/config/apply" ;
 answer
 \fB{"ok":true, "saved":true, "pending":true, "sid"}\fP.
+.SS Programme guide
+Saved and sent in the EIT at once, without restart nor pending change.
+.TP
+.B PATCH /api/epg/settings
+\fB{"urls", "days", "url_refresh_s", "dir"}\fP: keys of
+.B [epg]
+written in the file and applied; answer
+\fB{"ok", "saved", "events"}\fP.
+.TP
+.B POST /api/epg/manual
+adds a programme:
+\fB{"sid", "title", "start": "YYYY\-MM\-DDTHH:MM", "duration"}\fP
+(minutes, local time of
+.BR network.timezone ),
+and optional
+\fB"repeat"\fP
+.RB ( none ,
+.BR daily ,
+.BR weekdays ,
+.BR weekend ,
+.BR weekly ),
+\fB"until"\fP (YYYY\-MM\-DD, included),
+\fB"subtitle"\fP, \fB"description"\fP, \fB"content"\fP (DVB code, 0x10 film...),
+\fB"age"\fP (4 to 18); answer \fB{"ok", "id"}\fP.
+.TP
+.BI "PATCH /api/epg/manual/" id
+changes it (same keys);
+.BI "DELETE /api/epg/manual/" id
+removes it.
 .SS Configuration file
 These need a configuration file and only write it; the transmitter follows on
 .BR "POST /api/config/apply" .

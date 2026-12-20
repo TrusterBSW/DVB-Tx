@@ -1,0 +1,4 @@
+# the build context is the repository root: only the packages and this folder are sent
+*
+!releases/
+!docker/

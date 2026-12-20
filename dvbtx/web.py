@@ -4,7 +4,16 @@ GET  /                       dashboard
 GET  /api/status             everything (plan + live statistics + alerts)
 GET  /api/history?last=600   time series of the last seconds
 GET  /api/analysis/<n>       last full TSDuck report of carrier n
-GET  /api/epg/<sid>          events of a service
+GET  /api/epg                the programme guide: settings, sources, channels and how each one is matched,
+                             the guide's channels (for epg_id)
+GET  /api/epg/<sid>          events of a service (title, times, texts, category, origin: guide or manual)
+GET  /api/epg/manual         the programmes entered by hand
+POST   /api/epg/manual          add one: {"sid", "title", "start": "YYYY-MM-DDTHH:MM" (local), "duration" (min),
+                                "repeat": none|daily|weekdays|weekend|weekly, "until"?, "subtitle"?,
+                                "description"?, "content"?, "age"?}
+PATCH  /api/epg/manual/<id>     change it (same keys)
+DELETE /api/epg/manual/<id>     remove it
+PATCH  /api/epg/settings        [epg] urls, url_refresh_s, days, dir: saved and applied at once (no restart)
 GET  /api/calc?standard=dvbt&constellation=64qam&...   useful bit rate of a channel
 GET  /metrics                Prometheus exposition
 POST /api/input/<n>/restart  restart one ingest process
@@ -152,12 +161,21 @@ class Handler(BaseHTTPRequestHandler):
                 i = int(m.group(1))
                 an = next((a for a in sup.analyzers if a.car.index == i), None)
                 return self._send(200 if an and an.report else 404, an.report if an and an.report else {"error": "no report"})
+            if path in ("/api/epg", "/api/epg/manual"):
+                from .channels import ChannelError
+                try:
+                    return self._send(200, sup.call(sup.epg_view if path == "/api/epg" else sup.epg_manual_list))
+                except ChannelError as e:
+                    return self._send(500, {"error": str(e)})
             m = re.fullmatch(r"/api/epg/(\d+)", path)
             if m:
                 sid = int(m.group(1))
                 evs = sup.store.events(sid) if sup.store else []
                 return self._send(200, [{"event_id": e["event_id"], "start": e["start"], "duration": e["duration"],
-                                         "title": e.get("title"), "subtitle": e.get("subtitle")} for e in evs[:200]])
+                                         "title": e.get("title"), "subtitle": e.get("subtitle"),
+                                         "description": e.get("description"), "content": e.get("content"),
+                                         "rating": e.get("rating"), "origin": e.get("origin", "guide"),
+                                         "manual_id": e.get("manual_id")} for e in evs[:1000]])
             if path == "/api/devices":
                 from urllib.parse import unquote_plus
                 skip = q.get("radio")
@@ -290,9 +308,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         sup = self.sup
         path = self.path.partition("?")[0]
-        if not self._allowed(path in ("/api/channels", "/api/profiles") or path.startswith("/api/config/radio")
-                             or path.startswith("/api/config/carrier")):
+        if not self._allowed(path in ("/api/channels", "/api/profiles", "/api/epg/manual")
+                             or path.startswith("/api/config/radio") or path.startswith("/api/config/carrier")):
             return
+        if path == "/api/epg/manual":
+            try:
+                spec = self._body()
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            return self._change(lambda: sup.epg_manual("add", entry=spec))
         m = re.fullmatch(r"/api/carrier/(\d+)/(start|stop)", path)
         if m:
             idx, on = int(m.group(1)), m.group(2) == "start"
@@ -352,7 +376,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.partition("?")[0]
         m = re.fullmatch(r"/api/channels/([^/?]+)", path)
         mc = re.fullmatch(r"/api/config/(radio|carrier)/(\d+)", path)
-        if not m and not mc and path != "/api/config/network":
+        me = re.fullmatch(r"/api/epg/manual/([0-9a-f]{1,16})", path)
+        if not m and not mc and not me and path not in ("/api/config/network", "/api/epg/settings"):
             return self._send(404, {"error": "not found"})
         if not self._allowed(True):
             return
@@ -360,6 +385,10 @@ class Handler(BaseHTTPRequestHandler):
             changes = self._body()
         except ValueError as e:
             return self._send(400, {"error": str(e)})
+        if me:
+            return self._change(lambda: sup.epg_manual("update", me.group(1), changes))
+        if path == "/api/epg/settings":
+            return self._change(lambda: sup.epg_settings(changes))
         if path == "/api/config/network":
             return self._change(lambda: sup.draft().update_network(changes))
         if mc:
@@ -376,10 +405,13 @@ class Handler(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/channels/([^/?]+)", path)
         mc = re.fullmatch(r"/api/config/(radio|carrier)/(\d+)", path)
         mp = re.fullmatch(r"/api/profiles/([A-Za-z0-9_-]+)", path)
-        if not (m or mc or mp):
+        me = re.fullmatch(r"/api/epg/manual/([0-9a-f]{1,16})", path)
+        if not (m or mc or mp or me):
             return self._send(404, {"error": "not found"})
         if not self._allowed(False):
             return
+        if me:
+            return self._change(lambda: sup.epg_manual("remove", me.group(1)))
         if mc:
             return self._change(lambda: sup.draft().remove(mc.group(1), int(mc.group(2))))
         if mp:

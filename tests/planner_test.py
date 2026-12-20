@@ -157,6 +157,9 @@ e = fails(['standard = "dvbt2"\nchannel = 21'], driver="edgeqam", radio=EQ)
 assert e and "DVB-T only" in e, e
 e = fails(['channel = 21', 'frequency = 474_000_000'], driver="edgeqam", radio=EQ)
 assert e and "on the same channel" in e, e
+# its IP typed as serial (the web page's first field): told where it goes, not "not found by mDNS"
+e = fails(['channel = 21'], driver="edgeqam", radio='serial = "10.7.1.86"')
+assert e and 'give it as address = "10.7.1.86"' in e, e
 
 # address = "auto": two boards announced by mDNS, told apart by their TXT id (MAC), host or service name
 BOARDS = [{"serial": "0060881fa308", "host": "plutoplus", "label": "edgeQAM plutoplus", "address": "10.5.1.96",

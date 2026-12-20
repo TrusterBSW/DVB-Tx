@@ -82,6 +82,17 @@ nav#tabs a .pill { margin-left: 5px; font-size: 11px; padding: 0 6px; }
 .cfg { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 14px; }
 .cfg label { display: block; font-size: 12px; color: var(--muted); margin: 6px 0 3px; }
 .cfg input, .cfg select { width: 100%; font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.eg-list { display: grid; grid-template-columns: auto 1fr auto; gap: 0; font-size: 13px; }
+.eg-list > div { padding: 7px 8px; border-bottom: 1px solid var(--line); }
+.eg-list .t { font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); }
+.eg-list .now { background: color-mix(in srgb, var(--info) 9%, transparent); }
+.eg-list .past { opacity: .55; }
+.eg-list .ev { cursor: pointer; }
+.eg-list .ev:hover b { text-decoration: underline; }
+.eg-list .sub { font-size: 12px; color: var(--muted); }
+.eg-src td { font-size: 12.5px; }
+textarea.eg-urls { width: 100%; font: 12.5px ui-monospace, monospace; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+#epgch select { max-width: 280px; font: inherit; font-size: 12.5px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 @media (max-width: 700px) { main { padding: 12px; } header { padding: 10px 12px; } .hide-sm { display: none; } }
 </style>
 </head>
@@ -92,7 +103,7 @@ nav#tabs a .pill { margin-left: 5px; font-size: 11px; padding: 0 6px; }
   <span id="alertcount" class="pill">…</span>
   <span id="uptime" class="muted"></span>
   <nav id="tabs">
-    <a href="#etat" data-tab="etat">Tableau de bord</a><a href="#chaines" data-tab="chaines">Chaînes</a><a href="#sources" data-tab="sources">Sources</a><a href="#config" data-tab="config">Configuration</a><a href="#journaux" data-tab="journaux">Journaux</a>
+    <a href="#etat" data-tab="etat">Tableau de bord</a><a href="#chaines" data-tab="chaines">Chaînes</a><a href="#sources" data-tab="sources">Sources</a><a href="#epg" data-tab="epg">Guide TV</a><a href="#config" data-tab="config">Configuration</a><a href="#journaux" data-tab="journaux">Journaux</a>
   </nav>
 </header>
 <main>
@@ -112,6 +123,17 @@ nav#tabs a .pill { margin-left: 5px; font-size: 11px; padding: 0 6px; }
   <div class="tab" data-tab="sources">
     <section><h2>Sources</h2><div class="card scroll"><table id="inputs"></table></div></section>
     <section><h2>Transcodage : GPU</h2><div class="card" id="gpu"></div></section>
+  </div>
+  <div class="tab" data-tab="epg">
+    <section><h2>Sources du guide</h2><div class="card" id="epgsrc"></div></section>
+    <section><h2>Chaînes</h2><div class="muted" style="font-size:12px;margin:-4px 0 8px">Chaque chaîne prend le programme d'une chaîne du guide : trouvée par son nom, ou choisie ici (enregistré et appliqué tout de suite, sans coupure). Les programmes saisis à la main passent avant ceux du guide.</div><div class="card scroll" id="epgch"></div></section>
+    <section><h2 class="row" style="justify-content:space-between;align-items:center"><span>Programme</span>
+      <span class="row" style="gap:8px;text-transform:none;letter-spacing:0;font-weight:400">
+        <select id="eg_ch" onchange="egDay()" style="font:inherit;font-size:13px;padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></select>
+        <select id="eg_day" onchange="egDay()" style="font:inherit;font-size:13px;padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></select>
+        <button onclick="egOpen(null)">+ Ajouter un programme</button></span></h2>
+      <div class="card" id="epgday"></div></section>
+    <section><h2>Programmes saisis</h2><div class="card scroll" id="epgman"></div></section>
   </div>
   <div class="tab" data-tab="config">
     <section><h2>Réseau</h2><div class="card" id="netcfg"></div></section>
@@ -220,6 +242,37 @@ nav#tabs a .pill { margin-left: 5px; font-size: 11px; padding: 0 6px; }
   <div class="hint" id="live_hint">Ce qui part à l'antenne, avec quelques secondes de retard. Rien ne tourne quand la fenêtre est fermée.</div>
   <div class="actions"><label style="margin:0 auto 0 0;display:flex;gap:6px;align-items:center;color:inherit"><input type="checkbox" id="live_tc" onchange="liveStart()"> réencoder (si l'image ne s'affiche pas)</label>
     <button type="button" onclick="livedlg.close()">Fermer</button></div>
+</dialog>
+<dialog id="egdlg">
+  <form id="egform" method="dialog">
+    <h3 id="eg_title">Programme</h3>
+    <label for="eg_sid">Chaîne</label><select id="eg_sid"></select>
+    <label for="eg_t">Titre</label><input id="eg_t" type="text" maxlength="120" required>
+    <label for="eg_sub">Sous-titre</label><input id="eg_sub" type="text" maxlength="200" placeholder="épisode, invité... (facultatif)">
+    <label for="eg_desc">Description</label><textarea id="eg_desc" rows="3" maxlength="1500" placeholder="facultatif"></textarea>
+    <div class="row" style="gap:6px 14px;align-items:flex-end">
+      <span><label for="eg_date">Date</label><input id="eg_date" type="date" required style="font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></span>
+      <span><label for="eg_time">Heure</label><input id="eg_time" type="time" required style="font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></span>
+      <span><label for="eg_dur">Durée (min)</label><input id="eg_dur" type="number" min="1" max="1440" required style="width:7em" oninput="egEnd()"></span>
+      <span class="muted" id="eg_end" style="font-size:12px;padding-bottom:7px"></span>
+    </div>
+    <div class="row" style="gap:6px 14px;align-items:flex-end">
+      <span><label for="eg_rep">Répétition</label><select id="eg_rep" onchange="egRep()" style="width:auto">
+        <option value="none">une seule fois</option><option value="daily">tous les jours</option><option value="weekdays">du lundi au vendredi</option>
+        <option value="weekend">le week-end</option><option value="weekly">chaque semaine, le même jour</option></select></span>
+      <span id="eg_until_row"><label for="eg_until">Jusqu'au (inclus)</label><input id="eg_until" type="date" style="font:inherit;padding:5px 8px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></span>
+    </div>
+    <div class="row" style="gap:6px 14px">
+      <span><label for="eg_cat">Catégorie</label><select id="eg_cat" style="width:auto"></select></span>
+      <span><label for="eg_age">Public</label><select id="eg_age" style="width:auto"><option value="">tous publics</option><option value="10">déconseillé aux moins de 10 ans</option>
+        <option value="12">déconseillé aux moins de 12 ans</option><option value="16">déconseillé aux moins de 16 ans</option><option value="18">interdit aux moins de 18 ans</option></select></span>
+    </div>
+    <div class="hint" id="eg_hint">Sur cette chaîne, il remplace les programmes du guide qu'il chevauche. Envoyé tout de suite dans le guide (EIT) : les TV l'affichent à leur prochaine lecture du guide.</div>
+    <div class="hint" id="eg_series"></div>
+    <div class="err" id="eg_err"></div>
+    <div class="actions"><button type="button" class="danger" id="eg_del" onclick="egDelete()" style="margin-right:auto">Supprimer</button>
+      <button type="button" onclick="egdlg.close()">Annuler</button><button class="primary" id="eg_ok">Enregistrer</button></div>
+  </form>
 </dialog>
 <div id="toast"></div>
 <script>
@@ -1211,8 +1264,197 @@ async function carDelete() {
 loadConfig();
 setInterval(loadConfig, 10000);
 
-// ---- tabs: #etat #chaines #sources #config #journaux (remembered by the browser)
-const TABS = ["etat", "chaines", "sources", "config", "journaux"];
+// ---- the Guide TV tab: the guide's sources, how each channel is matched, the programme of a day, the
+// programmes entered by hand (saved and sent in the EIT at once, no apply needed)
+let eg = null, egMan = [], egEdit = null, egShown = [];
+const REPEAT = { none: "une fois", daily: "tous les jours", weekdays: "du lundi au vendredi", weekend: "le week-end", weekly: "chaque semaine" };
+const egTz = () => (eg && eg.timezone) || undefined;
+const egHM = (iso) => new Date(iso).toLocaleTimeString("fr-FR", { timeZone: egTz(), hour: "2-digit", minute: "2-digit" });
+const egDate = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: egTz(), year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+const egCat = (c) => { const x = eg && eg.categories.find((k) => k.code === c); return x ? x.name : ""; };
+const egWhen = (t) => t ? new Date(t).toLocaleString("fr-FR", { timeZone: egTz(), day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–";
+async function egLoad() {
+  let r;
+  try { r = await (await fetch("/api/epg")).json(); } catch (e) { return; }
+  if (r.error) { $("#epgsrc").innerHTML = `<span class="err">${esc(r.error)}</span>`; return; }
+  const first = eg === null;
+  eg = r;
+  const m = await (await fetch("/api/epg/manual")).json().catch(() => ({}));
+  egMan = m.programmes || [];
+  if (first || !document.activeElement || !$("#epgsrc").contains(document.activeElement)) egSources();
+  egChannels();
+  egManual();
+  const ch = $("#eg_ch"), keep = ch.value;
+  ch.innerHTML = eg.services.map((s) => `<option value="${s.sid}">${s.lcn} · ${esc(s.name)}</option>`).join("");
+  if (keep && eg.services.some((s) => String(s.sid) === keep)) ch.value = keep;
+  const day = $("#eg_day"), kd = day.value, now = new Date();
+  day.innerHTML = Array.from({ length: Number(eg.settings.days) || 7 }, (_, i) => {
+    const d = new Date(now.getTime() + i * 86400000), v = egDate(d);
+    const label = i === 0 ? "aujourd'hui" : i === 1 ? "demain" : d.toLocaleDateString("fr-FR", { timeZone: egTz(), weekday: "long", day: "numeric", month: "long" });
+    return `<option value="${v}">${label}</option>`;
+  }).join("");
+  if (kd && [...day.options].some((o) => o.value === kd)) day.value = kd;
+  egDay();
+}
+function egSources() {
+  const st = eg.settings, ro = eg.editable ? "" : " disabled";
+  const rows = eg.sources.map((x) => `<tr><td style="word-break:break-all">${esc(x.source)}</td><td>${x.format === "eit" ? "EIT TSDuck" : x.format ? "XMLTV" : ""}</td>
+    <td class="num">${x.channels ?? "–"}</td><td class="num">${x.programmes ?? "–"}</td>
+    <td>${x.error ? `<span class="pill critical" title="${esc(x.error)}">erreur</span> <span class="err" style="font-size:12px">${esc(x.error)}</span>` : '<span class="pill ok">lu</span>'}</td>
+    <td class="muted">${x.kind === "url" ? egWhen(x.fetched ? x.fetched * 1000 : null) : "fichier"}</td></tr>`).join("");
+  $("#epgsrc").innerHTML = `
+    <label class="muted" style="font-size:12px" for="eg_urls">Guides XMLTV à télécharger (un par ligne) : ErsatzTV, Tunarr, Jellyfin, un fournisseur IPTV, xmltv.ch / xmltvfr…</label>
+    <textarea id="eg_urls" class="eg-urls" rows="3" spellcheck="false" placeholder="http://serveur:8409/iptv/xmltv.xml"${ro}>${esc((st.urls || []).join("\n"))}</textarea>
+    <div class="cfg" style="margin-top:4px">
+      <span><label for="eg_dir">Dossier surveillé (fichiers .xml, .xml.gz)</label><input id="eg_dir" type="text" value="${esc(st.dir || "")}" placeholder="aucun"${ro}></span>
+      <span><label for="eg_days">Jours de programme envoyés</label><input id="eg_days" type="number" min="1" max="14" value="${esc(st.days)}"${ro}></span>
+      <span><label for="eg_refresh">Retélécharger toutes les (min)</label><input id="eg_refresh" type="number" min="1" value="${Math.round(st.url_refresh_s / 60)}"${ro}></span>
+    </div>
+    <div class="row" style="margin-top:10px;gap:8px"><button class="primary" onclick="egSave()"${ro}>Enregistrer et charger</button><button onclick="egReload()">Retélécharger maintenant</button>
+      <span class="muted" style="font-size:12px">${eg.loaded_at ? "guide lu " + egWhen(eg.loaded_at) : ""} · ${eg.services.reduce((a, s) => a + s.events, 0)} programmes sur ${eg.services.filter((s) => s.events).length} chaîne(s)</span></div>
+    ${rows ? `<table class="eg-src" style="margin-top:10px"><tr><th>Source</th><th>Format</th><th class="num">Chaînes</th><th class="num">Programmes</th><th>État</th><th>Téléchargé</th></tr>${rows}</table>` : ""}
+    ${eg.errors.filter((e) => !eg.sources.some((x) => x.error && e.startsWith(x.source))).map((e) => `<div class="err" style="font-size:12px;margin-top:6px">${esc(e)}</div>`).join("")}
+    <div class="muted" style="font-size:12px;margin-top:8px">Programmes saisis à la main : ${eg.manual_file ? esc(eg.manual_file) : "pas de fichier de configuration, saisie impossible"}${eg.manual_error ? ` <span class="err">${esc(eg.manual_error)}</span>` : ""}</div>`;
+}
+async function egSave() {
+  const urls = $("#eg_urls").value.split("\n").map((u) => u.trim()).filter(Boolean);
+  const body = { urls, days: Number($("#eg_days").value), url_refresh_s: Math.round(Number($("#eg_refresh").value) * 60), dir: $("#eg_dir").value.trim() };
+  toast("Chargement du guide…");
+  const r = await api("PATCH", "/api/epg/settings", body);
+  if (!r.ok) { toast(`<b>Refusé</b> · ${esc(r.error)}`, true); return; }
+  toast(r.unchanged ? "Rien n'a changé" : `Guide enregistré et chargé · ${r.events} programmes`);
+  eg = null; egLoad();
+}
+async function egReload() {
+  const r = await api("POST", "/api/reload");
+  r.ok ? toast("Guide retéléchargé et relu") : report(r);
+  egLoad();
+}
+function egChannels() {
+  const opts = eg.channels.map((c) => [c.id, `${(c.names || [])[0] || c.id}${(c.names || [])[0] && c.names[0] !== c.id ? " (" + c.id + ")" : ""} · ${c.programmes}`]);
+  $("#epgch").innerHTML = `<table><tr><th class="num">N°</th><th>Chaîne</th><th>Programme du guide</th><th class="num">Programmes</th><th>En cours</th><th>À suivre</th><th></th></tr>` +
+    eg.services.map((s) => {
+      const known = !s.epg_id || s.epg_id === "-" || opts.some((o) => o[0] === s.epg_id);
+      const sel = `<select onchange="egMatch(${s.sid}, this.value)"${eg.editable ? "" : " disabled"}>
+        <option value=""${!s.epg_id ? " selected" : ""}>auto : par le nom</option>
+        <option value="-"${s.epg_id === "-" ? " selected" : ""}>aucun (saisis seulement)</option>
+        ${known ? "" : `<option value="${esc(s.epg_id)}" selected>${esc(s.epg_id)} (absente du guide)</option>`}
+        ${opts.map(([id, l]) => `<option value="${esc(id)}"${s.epg_id === id ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+      const mt = s.match ? (s.match.how === "name" ? `trouvée par le nom : ${esc(s.match.id)}` : s.match.how === "service_id" ? `EIT de ${esc(s.match.source)}` : `${esc(s.match.id)}`)
+        : s.manual ? "programmes saisis seulement" : s.epg_id === "-" ? "" : '<span class="pill warning">sans guide</span>';
+      return `<tr><td class="num">${s.lcn}</td><td><b>${esc(s.name)}</b><div class="muted" style="font-size:11.5px">${esc(s.carrier)}</div></td>
+        <td>${sel}<div class="muted" style="font-size:11.5px">${mt}</div></td>
+        <td class="num">${s.events}${s.manual ? `<div class="muted" style="font-size:11.5px">${s.manual} saisi(s)</div>` : ""}</td>
+        <td class="epg">${s.now ? `<b>${esc(s.now.title)}</b><div>${egHM(s.now.start)} – ${egHM(new Date(new Date(s.now.start).getTime() + s.now.duration * 1000))}</div>` : "–"}</td>
+        <td class="epg">${s.next ? `${egHM(s.next.start)} ${esc(s.next.title)}` : "–"}</td>
+        <td><button onclick="$('#eg_ch').value='${s.sid}';egDay();$('#epgday').scrollIntoView({behavior:'smooth'})">Programme</button></td></tr>`;
+    }).join("") + "</table>";
+}
+async function egMatch(sid, v) {
+  const r = await api("PATCH", `/api/channels/${hex(sid)}`, { epg_id: v === "" ? null : v });   // a number alone: the LCN
+  if (!r.ok) { toast(`<b>Refusé</b> · ${esc(r.error)}`, true); }
+  else toast("Correspondance enregistrée, guide envoyé");
+  egLoad();
+}
+async function egDay() {
+  const sid = $("#eg_ch").value, day = $("#eg_day").value;
+  if (!sid) { $("#epgday").innerHTML = '<span class="muted">aucune chaîne</span>'; return; }
+  const evs = await (await fetch(`/api/epg/${sid}`)).json().catch(() => []);
+  const now = Date.now();
+  const list = evs.filter((e) => egDate(new Date(e.start)) === day ||
+    (egDate(new Date(e.start)) < day && egDate(new Date(new Date(e.start).getTime() + e.duration * 1000 - 1)) >= day));
+  if (!list.length) {
+    $("#epgday").innerHTML = `<span class="muted">Aucun programme ce jour-là.</span> <button onclick="egOpen(null)">+ Ajouter un programme</button>`;
+    return;
+  }
+  egShown = list;
+  $("#epgday").innerHTML = '<div class="eg-list">' + list.map((e, i) => {
+    const st = new Date(e.start).getTime(), en = st + e.duration * 1000;
+    const cls = en <= now ? "past" : st <= now ? "now" : "";
+    const tags = [e.origin === "manual" ? '<span class="pill info">saisi</span>' : "", e.content ? `<span class="pill">${esc(egCat(e.content) || "catégorie " + hex(e.content, 2))}</span>` : "",
+      e.rating ? `<span class="pill warning">-${e.rating + 3}</span>` : ""].join(" ");
+    const click = e.origin === "manual" ? `egOpen('${esc(e.manual_id)}')` : `egOpen(null, egShown[${i}])`;
+    return `<div class="t ${cls}">${egHM(e.start)} – ${egHM(new Date(en))}</div>
+      <div class="ev ${cls}" onclick="${click}" title="${e.origin === "manual" ? "modifier" : "le remplacer par un programme saisi"}"><b>${esc(e.title)}</b>${e.subtitle ? ` <span class="sub">· ${esc(e.subtitle)}</span>` : ""}${e.description ? `<div class="sub">${esc(e.description.slice(0, 220))}${e.description.length > 220 ? "…" : ""}</div>` : ""}</div>
+      <div class="${cls}" style="text-align:right;white-space:nowrap">${tags}</div>`;
+  }).join("") + "</div>";
+}
+function egManual() {
+  const name = (sid) => { const s = eg.services.find((x) => x.sid === sid); return s ? `${s.lcn} · ${s.name}` : `service ${sid} (supprimée)`; };
+  $("#epgman").innerHTML = egMan.length ? `<table><tr><th>Chaîne</th><th>Titre</th><th>Début</th><th class="num">Durée</th><th>Répétition</th><th></th></tr>` +
+    egMan.map((p) => `<tr><td>${esc(name(p.sid))}</td><td><b>${esc(p.title)}</b>${p.subtitle ? ` <span class="muted">· ${esc(p.subtitle)}</span>` : ""}</td>
+      <td>${esc(new Date(p.start).toLocaleString("fr-FR", { weekday: p.repeat === "weekly" ? "long" : undefined, day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }))}</td>
+      <td class="num">${p.duration} min</td><td>${REPEAT[p.repeat] || p.repeat}${p.until ? ` jusqu'au ${esc(p.until.split("-").reverse().join("/"))}` : ""}</td>
+      <td><button onclick="egOpen('${p.id}')">Modifier</button></td></tr>`).join("") + "</table>"
+    : '<span class="muted">Aucun. « + Ajouter un programme » ci-dessus, ou cliquer un programme du guide pour le remplacer.</span>';
+}
+function egEnd() {
+  const d = $("#eg_date").value, t = $("#eg_time").value, m = Number($("#eg_dur").value);
+  if (!d || !t || !m) { $("#eg_end").textContent = ""; return; }
+  const e = new Date(new Date(`${d}T${t}:00Z`).getTime() + m * 60000);
+  $("#eg_end").textContent = `fin à ${e.toISOString().slice(11, 16)}${e.toISOString().slice(0, 10) !== d ? " le lendemain" : ""}`;
+}
+function egRep() { $("#eg_until_row").style.display = $("#eg_rep").value === "none" ? "none" : ""; }
+function egOpen(id, from) {
+  if (!eg) return;
+  if (!eg.editable) { toast("Pas de fichier de configuration : saisie impossible", true); return; }
+  const p = id ? egMan.find((x) => x.id === id) : null;
+  egEdit = p ? p.id : null;
+  $("#eg_sid").innerHTML = eg.services.map((s) => `<option value="${s.sid}">${s.lcn} · ${esc(s.name)}</option>`).join("");
+  $("#eg_cat").innerHTML = '<option value="">aucune</option>' + eg.categories.map((c) => `<option value="${c.code}">${esc(c.name)}</option>`).join("");
+  let start;
+  if (p) start = p.start;
+  else if (from) start = `${egDate(new Date(from.start))}T${egHM(from.start)}`;
+  else {
+    const day = $("#eg_day").value || egDate(new Date()), today = egDate(new Date());
+    const h = new Date(Date.now() + 3600000).toLocaleTimeString("fr-FR", { timeZone: egTz(), hour: "2-digit" });
+    start = `${day}T${day === today ? h : "20"}:00`;
+  }
+  $("#eg_title").textContent = p ? "Modifier le programme" : from ? "Remplacer ce programme du guide" : "Ajouter un programme";
+  $("#eg_sid").value = String(p ? p.sid : $("#eg_ch").value || (eg.services[0] || {}).sid);
+  $("#eg_t").value = p ? p.title : from ? from.title || "" : "";
+  $("#eg_sub").value = p ? p.subtitle || "" : "";
+  $("#eg_desc").value = p ? p.description || "" : "";
+  $("#eg_date").value = start.slice(0, 10);
+  $("#eg_time").value = start.slice(11, 16);
+  $("#eg_dur").value = p ? p.duration : from ? Math.round(from.duration / 60) : 60;
+  $("#eg_rep").value = p ? p.repeat : "none";
+  $("#eg_until").value = p ? p.until || "" : "";
+  $("#eg_cat").value = p && p.content ? String(p.content) : "";
+  $("#eg_age").value = p && p.age ? String(p.age) : "";
+  $("#eg_series").textContent = p && p.repeat !== "none" ? "Programme répété : la modification vaut pour toutes ses diffusions." : "";
+  $("#eg_del").style.display = p ? "" : "none";
+  $("#eg_err").textContent = "";
+  egRep(); egEnd();
+  egdlg.showModal();
+}
+$("#eg_date").addEventListener("input", egEnd);
+$("#eg_time").addEventListener("input", egEnd);
+$("#egform").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const body = { sid: Number($("#eg_sid").value), title: $("#eg_t").value.trim(), subtitle: $("#eg_sub").value.trim(),
+    description: $("#eg_desc").value.trim(), start: `${$("#eg_date").value}T${$("#eg_time").value}`, duration: Number($("#eg_dur").value),
+    repeat: $("#eg_rep").value, until: $("#eg_rep").value === "none" ? "" : $("#eg_until").value,
+    content: $("#eg_cat").value ? Number($("#eg_cat").value) : null, age: $("#eg_age").value ? Number($("#eg_age").value) : null };
+  const r = egEdit ? await api("PATCH", `/api/epg/manual/${egEdit}`, body) : await api("POST", "/api/epg/manual", body);
+  if (!r.ok) { $("#eg_err").textContent = r.error; return; }
+  egdlg.close();
+  toast(egEdit ? "Programme modifié, guide envoyé" : "Programme ajouté, guide envoyé");
+  $("#eg_ch").value = String(body.sid);
+  if ([...$("#eg_day").options].some((o) => o.value === body.start.slice(0, 10))) $("#eg_day").value = body.start.slice(0, 10);
+  egLoad();
+});
+async function egDelete() {
+  const p = egMan.find((x) => x.id === egEdit);
+  if (!p || !confirm(`Supprimer « ${p.title} »${p.repeat !== "none" ? " et toutes ses diffusions" : ""} ?`)) return;
+  const r = await api("DELETE", `/api/epg/manual/${egEdit}`);
+  if (!r.ok) { $("#eg_err").textContent = r.error; return; }
+  egdlg.close(); toast("Programme supprimé"); egLoad();
+}
+setInterval(() => { if (tab === "epg" && !egdlg.open) egLoad(); }, 30000);
+
+// ---- tabs: #etat #chaines #sources #epg #config #journaux (remembered by the browser)
+const TABS = ["etat", "chaines", "sources", "epg", "config", "journaux"];
 let tab = "etat";
 function showTab(name) {
   let saved = null;
@@ -1222,6 +1464,7 @@ function showTab(name) {
   document.querySelectorAll("nav#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
   try { localStorage.setItem("dvbtx_tab", tab); } catch (e) { /* not kept */ }
   if (tab === "chaines") refreshThumbs();
+  if (tab === "epg") egLoad();
 }
 window.addEventListener("hashchange", () => showTab(location.hash.slice(1).split("&")[0]));
 showTab(location.hash.slice(1).split("&")[0]);

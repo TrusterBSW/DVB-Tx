@@ -23,6 +23,8 @@ CARRIER_KEYS = set(cfgmod.CARRIER_COMMON_KEYS) | {k for ks in cfgmod.STD_KEYS.va
 PROFILE_RE = re.compile(r"[A-Za-z0-9_-]{1,40}")
 # [network] settings the page edits (the others stay in the file)
 NETWORK_KEYS = ("name", "provider", "onid", "network_id", "country", "timezone")
+# [epg] settings the page edits (Guide TV tab), applied at once without restart
+EPG_KEYS = ("urls", "url_refresh_s", "days", "dir")
 
 
 class Tables(TomlFile):
@@ -239,20 +241,24 @@ class Draft:
         return self._commit(t, lambda d: d.get(name, []) == want)
 
     def update_network(self, changes):
-        bad = [k for k in changes if k not in NETWORK_KEYS]
+        return self.update_section("network", NETWORK_KEYS, changes)
+
+    def update_section(self, name, allowed, changes):
+        """keys of a plain [name] table: {key: value, key: None (removed)}"""
+        bad = [k for k in changes if k not in allowed]
         if bad:
-            raise ChannelError(f"unknown network setting(s): {', '.join(bad)}")
-        cur = self.doc().get("network", {})
+            raise ChannelError(f"unknown {name} setting(s): {', '.join(bad)}")
+        cur = self.doc().get(name, {})
         sets = {k: v for k, v in changes.items() if v is not None and cur.get(k) != v}
         rem = [k for k, v in changes.items() if v is None and k in cur]
         if not sets and not rem:
             return {"saved": False, "unchanged": True}
         t = Tables(self.path)
-        t.set_section_keys("network", sets, rem)
+        t.set_section_keys(name, sets, rem)
         want = dict(cur, **sets)
         for k in rem:
             want.pop(k, None)
-        return self._commit(t, lambda d: d.get("network", {}) == want)
+        return self._commit(t, lambda d: d.get(name, {}) == want)
 
     # ------------------------------------------------------------ channels (on the file only)
 
@@ -401,4 +407,9 @@ def needs_restart(old, new):
     for sec in ("defaults", "power"):       # power: read by "dvbtx power" at the next profile switch
         a.pop(sec, None)
         b.pop(sec, None)
+    for d in (a, b):                        # the EPG sources: read again while running
+        for k in cfgmod.EPG_LIVE_KEYS:
+            (d.get("epg") or {}).pop(k, None)
+        if d.get("epg") == {}:
+            d.pop("epg")
     return a != b

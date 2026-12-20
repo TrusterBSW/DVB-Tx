@@ -4,15 +4,21 @@ events per service, then EIT present/following and schedule sections.
 Accepted files:
   *.xml / *.xml.gz  XMLTV (<tv>): channels matched by service epg_id, else by display name
                     TSDuck EIT XML (<tsduck><EIT service_id=...>): matched by service_id
+
+Programmes entered by hand (web page, Guide TV tab) are kept in a JSON file (epg.manual, by default
+epg-manual.json beside the configuration file), once or repeated (every day, Monday to Friday, the
+weekend, every week); on their channel they take the place of the guide's programmes they overlap.
 """
 
 import datetime as dt
 import gzip
 import hashlib
 import io
+import json
 import logging
 import os
 import re
+import secrets
 import threading
 import unicodedata
 import urllib.request
@@ -35,6 +41,12 @@ _CONTENT = [
     (("documentaire", "documentary", "découverte", "nature", "science", "histoire"), 0x90),
     (("loisirs", "leisure", "cuisine", "cooking", "voyage", "travel"), 0xA0),
 ]
+
+
+# the categories offered by the web page (DVB content_descriptor nibbles)
+CATEGORIES = [(0x10, "Film"), (0x15, "Série"), (0x20, "Information"), (0x30, "Divertissement, jeu"),
+              (0x40, "Sport"), (0x50, "Jeunesse"), (0x60, "Musique"), (0x70, "Culture"),
+              (0x80, "Magazine, société"), (0x90, "Documentaire"), (0xA0, "Loisirs")]
 
 
 def _norm(s):
@@ -187,22 +199,199 @@ def _finish(events, max_days):
     return out
 
 
-class EpgStore:
-    """Watches the EPG folder and URLs; .events(sid) gives the current list of a service."""
+REPEATS = ("none", "daily", "weekdays", "weekend", "weekly")
+MANUAL_LIMITS = {"title": 120, "subtitle": 200, "description": 1500}
 
-    def __init__(self, directory, urls, services, tz, days=7, url_refresh_s=3600):
-        self.dir = directory
-        self.urls = list(urls or [])
+
+class ManualError(ValueError):
+    pass
+
+
+def manual_check(entry, sids):
+    """an entry of the manual programmes, checked and normalised (raises ManualError)"""
+    e = {}
+    try:
+        e["sid"] = int(entry.get("sid"))
+    except (TypeError, ValueError):
+        raise ManualError("channel missing") from None
+    if sids is not None and e["sid"] not in sids:
+        raise ManualError(f"no channel with service_id {e['sid']}")
+    for k, n in MANUAL_LIMITS.items():
+        v = str(entry.get(k) or "").strip()
+        if k == "title" and not v:
+            raise ManualError("title missing")
+        if len(v) > n:
+            raise ManualError(f"{k}: {n} characters at most")
+        e[k] = v
+    try:
+        start = dt.datetime.strptime(str(entry.get("start") or ""), "%Y-%m-%dT%H:%M")
+    except ValueError:
+        raise ManualError("start: date and time expected (YYYY-MM-DDTHH:MM)") from None
+    e["start"] = start.strftime("%Y-%m-%dT%H:%M")
+    try:
+        e["duration"] = int(entry.get("duration"))
+    except (TypeError, ValueError):
+        raise ManualError("duration: minutes expected") from None
+    if not 1 <= e["duration"] <= 24 * 60:
+        raise ManualError("duration: 1 minute to 24 hours")
+    e["repeat"] = str(entry.get("repeat") or "none")
+    if e["repeat"] not in REPEATS:
+        raise ManualError(f"repeat: one of {', '.join(REPEATS)}")
+    until = str(entry.get("until") or "").strip()
+    if until:
+        try:
+            u = dt.date.fromisoformat(until)
+        except ValueError:
+            raise ManualError("until: date expected (YYYY-MM-DD)") from None
+        if u < start.date():
+            raise ManualError("until: before the first broadcast")
+    e["until"] = until if e["repeat"] != "none" else ""
+    c = entry.get("content")
+    if c in (None, "", 0):
+        e["content"] = None
+    else:
+        try:
+            e["content"] = int(c, 0) if isinstance(c, str) else int(c)
+        except ValueError:
+            raise ManualError("content: a DVB content code") from None
+        if not 0 < e["content"] <= 0xFF:
+            raise ManualError("content: a DVB content code")
+    a = entry.get("age")
+    if a in (None, "", 0):
+        e["age"] = None
+    else:
+        try:
+            e["age"] = int(a)
+        except (TypeError, ValueError):
+            raise ManualError("age: a number of years") from None
+        if not 4 <= e["age"] <= 18:
+            raise ManualError("age: 4 to 18 years")
+    return e
+
+
+class ManualGuide:
+    """the programmes entered by hand: a JSON file {"programmes": [entry, ...]}, each entry with its id"""
+
+    def __init__(self, path):
+        self.path = path
+
+    def load(self):
+        if not self.path or not os.path.isfile(self.path):
+            return []
+        with open(self.path, encoding="utf-8") as f:
+            doc = json.load(f)
+        progs = doc.get("programmes", []) if isinstance(doc, dict) else []
+        return [p for p in progs if isinstance(p, dict) and p.get("id")]
+
+    def save(self, progs):
+        if not self.path:
+            raise ManualError("no file for the programmes entered by hand (no configuration file)")
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"programmes": progs}, f, ensure_ascii=False, indent=1)
+            f.write("\n")
+        try:                                    # owned like the configuration file beside it
+            st = os.stat(os.path.dirname(os.path.abspath(self.path)))
+            os.chown(tmp, st.st_uid, st.st_gid)
+        except OSError:
+            pass
+        os.replace(tmp, self.path)
+
+    def change(self, op, pid=None, entry=None, sids=None):
+        """op: add, update or remove; returns the entry (its id)"""
+        progs = self.load()
+        if op == "add":
+            e = manual_check(entry or {}, sids)
+            e = {"id": secrets.token_hex(4), **e}
+            progs.append(e)
+        else:
+            k = next((i for i, p in enumerate(progs) if p.get("id") == pid), None)
+            if k is None:
+                raise ManualError(f"no programme {pid}")
+            if op == "remove":
+                e = progs.pop(k)
+            else:
+                e = {"id": pid, **manual_check(dict(progs[k], **(entry or {})), sids)}
+                progs[k] = e
+        progs.sort(key=lambda p: (p.get("sid", 0), p.get("start", "")))
+        self.save(progs)
+        return e
+
+
+def manual_events(progs, tz, now, days):
+    """{sid: [event]}: the occurrences of the entries from yesterday to the horizon"""
+    out = {}
+    today = now.astimezone(tz).date()
+    first, last = today - dt.timedelta(days=1), today + dt.timedelta(days=days)
+    for p in progs:
+        try:
+            p = dict(p, **manual_check(p, None))
+        except ManualError as e:
+            log.warning("EPG programme %s: %s", p.get("id"), e)
+            continue
+        start = dt.datetime.strptime(p["start"], "%Y-%m-%dT%H:%M")
+        until = dt.date.fromisoformat(p["until"]) if p["until"] else None
+        if p["repeat"] == "none":
+            dates = [start.date()]
+        else:
+            d0 = max(start.date(), first)
+            d1 = min(last, until) if until else last
+            dates = []
+            while d0 <= d1:
+                wd = d0.weekday()
+                if (p["repeat"] == "daily" or (p["repeat"] == "weekdays" and wd < 5)
+                        or (p["repeat"] == "weekend" and wd >= 5)
+                        or (p["repeat"] == "weekly" and wd == start.weekday())):
+                    dates.append(d0)
+                d0 += dt.timedelta(days=1)
+        for d in dates:
+            local = dt.datetime.combine(d, start.time()).replace(tzinfo=tz)
+            ev = {"start": local.astimezone(UTC), "duration": p["duration"] * 60, "title": p["title"],
+                  "subtitle": p["subtitle"], "description": p["description"], "content": p["content"],
+                  "origin": "manual", "manual_id": p["id"]}
+            if p["age"]:
+                ev["rating"] = _rating(str(p["age"]))
+            out.setdefault(p["sid"], []).append(ev)
+    return out
+
+
+def _overlaps(e, spans):
+    st = e["start"]
+    end = e.get("stop") or (st + dt.timedelta(seconds=e["duration"]) if e.get("duration") else st)
+    return any(st < b and end > a for a, b in spans)
+
+
+class EpgStore:
+    """Watches the EPG folder, URLs and the programmes entered by hand; .events(sid) gives the current
+    list of a service."""
+
+    def __init__(self, directory, urls, services, tz, days=7, url_refresh_s=3600, manual=None):
         self.services = services            # objects with .sid .name .epg_id
         self.tz = tz
-        self.days = days
-        self.url_refresh_s = url_refresh_s
-        self._mtimes = None
         self._url_cache = {}                # url -> (fetched_at, bytes)
+        self._url_errors = {}               # url -> why its last fetch failed
+        self._parsed = {}                   # file (path, mtime, size) or url data -> parsed source
         self._events = {}
         self._digest = None
+        self._mtimes = None
+        self._day = None
         self.lock = threading.Lock()
         self.errors = []
+        self.sources = []                   # [{"source", "kind", "channels", "programmes", "error"}]
+        self.channels = {}                  # XMLTV channel id -> {"names", "source", "programmes"}
+        self.matches = {}                   # sid -> {"id", "how", "source"}
+        self.loaded_at = None
+        self.reconfigure(directory, urls, days, url_refresh_s, manual)
+
+    def reconfigure(self, directory, urls, days=7, url_refresh_s=3600, manual=None):
+        self.dir = directory
+        self.urls = list(urls or [])
+        self.days = int(days)
+        self.url_refresh_s = int(url_refresh_s)
+        self.manual = ManualGuide(manual)
+        self._url_cache = {u: v for u, v in self._url_cache.items() if u in self.urls}
+        self._url_errors = {u: v for u, v in self._url_errors.items() if u in self.urls}
+        self._mtimes = None                 # read again at the next refresh
 
     def events(self, sid):
         with self.lock:
@@ -218,6 +407,13 @@ class EpgStore:
                     snap[p] = (st.st_mtime_ns, st.st_size)
         return snap
 
+    def _manual_stamp(self):
+        try:
+            st = os.stat(self.manual.path) if self.manual.path else None
+        except OSError:
+            st = None
+        return (st.st_mtime_ns, st.st_size) if st else None
+
     def _fetch_urls(self, force=False):
         changed = False
         now = dt.datetime.now().timestamp()
@@ -229,63 +425,117 @@ class EpgStore:
                         data = r.read()
                     old = self._url_cache.get(u, (0, None))[1]
                     self._url_cache[u] = (now, data)
+                    self._url_errors.pop(u, None)
                     changed |= data != old
-                except OSError as e:
-                    self.errors.append(f"{u}: {e}")
+                except (OSError, ValueError) as e:
+                    self._url_errors[u] = str(e)
                     log.warning("EPG %s: %s", u, e)
-                    self._url_cache.setdefault(u, (now, None))
-                    self._url_cache[u] = (now, self._url_cache[u][1])
+                    self._url_cache[u] = (now, self._url_cache.get(u, (0, None))[1])
         return changed
 
+    def _parse(self, key, kind, src):
+        """a source parsed once while it does not change: ("xmltv", channels, progs) or ("eit", {sid: events})"""
+        hit = self._parsed.get(key)
+        if hit is not None and (kind == "file" or hit[0] is src):     # a file: its key has its mtime and size
+            return hit[1]
+        if kind == "file":
+            with _open(src) as f:
+                head = f.read(4096)
+            res = ("eit", parse_tsduck_eit(src)) if b"<tsduck" in head else ("xmltv",) + parse_xmltv(src, self.tz)
+        else:
+            res = ("xmltv",) + parse_xmltv(src, self.tz)
+        self._parsed[key] = (src, res)
+        return res
+
     def refresh(self, force=False, remap=False):
-        """Reloads if something changed; returns True if the events changed. remap: the channels changed,
-        events matched again to them (URLs not fetched again)."""
+        """Reloads if something changed; returns True if the events changed. remap: the channels or the
+        programmes entered by hand changed, events matched again (URLs not fetched again)."""
         snap = self._snapshot()
+        snap["\0manual"] = self._manual_stamp()
+        today = dt.datetime.now(self.tz).date()
         url_changed = False if remap else self._fetch_urls(force)
-        if not force and not remap and not url_changed and snap == self._mtimes:
+        if not force and not remap and not url_changed and snap == self._mtimes and today == self._day:
             return False
-        self._mtimes = snap
-        self.errors = []
-        by_sid = {}
-        xmltv_sources = []
-        for p in snap:
+        self._mtimes, self._day = snap, today
+        errors = []
+        by_sid, sources, channels, matches = {}, [], {}, {}
+        parsed = []
+        files = [p for p in snap if p != "\0manual"]
+        for p in files:
+            label = os.path.basename(p)
             try:
-                with _open(p) as f:
-                    head = f.read(4096)
-                if b"<tsduck" in head:
-                    for sid, evs in parse_tsduck_eit(p).items():
-                        by_sid.setdefault(sid, []).extend(evs)
-                else:
-                    xmltv_sources.append(p)
-            except (OSError, ET.ParseError) as e:
-                self.errors.append(f"{os.path.basename(p)}: {e}")
+                parsed.append((label, "file", self._parse((p,) + snap[p], "file", p)))
+            except (OSError, ET.ParseError, EOFError, ValueError) as e:
+                errors.append(f"{label}: {e}")
+                sources.append({"source": label, "kind": "file", "error": str(e)})
                 log.warning("EPG file %s: %s", p, e)
-        for u, (_, data) in self._url_cache.items():
-            if data:
-                xmltv_sources.append(data)
-        for src in xmltv_sources:
-            try:
-                channels, progs = parse_xmltv(src, self.tz)
-            except (OSError, ET.ParseError, EOFError) as e:
-                self.errors.append(f"xmltv: {e}")
+        for u in self.urls:
+            t, data = self._url_cache.get(u, (0, None))
+            if u in self._url_errors:
+                errors.append(f"{u}: {self._url_errors[u]}")
+            if not data:
+                sources.append({"source": u, "kind": "url", "error": self._url_errors.get(u, "not fetched yet")})
                 continue
+            try:
+                parsed.append((u, "url", self._parse(("url", u), "url", data)))
+            except (OSError, ET.ParseError, EOFError, ValueError) as e:
+                errors.append(f"{u}: {e}")
+                sources.append({"source": u, "kind": "url", "error": str(e)})
+        live = {(p,) + snap[p] for p in files} | {("url", u) for u in self.urls}
+        self._parsed = {k: v for k, v in self._parsed.items() if k in live}
+        for label, kind, res in parsed:
+            if res[0] == "eit":
+                n = 0
+                for sid, evs in res[1].items():
+                    by_sid.setdefault(sid, []).extend(dict(e) for e in evs)
+                    n += len(evs)
+                    if any(s.sid == sid for s in self.services):
+                        matches.setdefault(sid, {"id": None, "how": "service_id", "source": label})
+                sources.append({"source": label, "kind": kind, "format": "eit", "channels": len(res[1]),
+                                "programmes": n, "error": None})
+                continue
+            _, chans, progs = res
+            sources.append({"source": label, "kind": kind, "format": "xmltv", "channels": len(chans),
+                            "programmes": sum(len(v) for v in progs.values()),
+                            "error": self._url_errors.get(label) if kind == "url" else None,
+                            "fetched": self._url_cache[label][0] if kind == "url" else None})
+            for cid, dn in chans.items():
+                channels.setdefault(cid, {"names": dn, "source": label, "programmes": len(progs.get(cid, []))})
             names = {}
-            for cid, dn in channels.items():
+            for cid, dn in chans.items():
                 for n in dn:
                     names.setdefault(_norm(n), cid)
             for s in self.services:
-                cid = s.epg_id if s.epg_id in progs else None
+                how = "epg_id" if s.epg_id in progs else None
+                cid = s.epg_id if how else None
                 if not cid and not s.epg_id:
-                    cid = names.get(_norm(s.name))
+                    cid, how = names.get(_norm(s.name)), "name"
                     if cid not in progs:
                         cid = s.name if s.name in progs else None
-                if cid:
+                if cid and s.sid not in matches:
+                    matches[s.sid] = {"id": cid, "how": how, "source": label}
                     by_sid.setdefault(s.sid, []).extend(dict(e) for e in progs[cid])
+        # the programmes entered by hand, in the place of what they overlap
+        try:
+            manual = manual_events(self.manual.load(), self.tz, dt.datetime.now(UTC), self.days)
+        except (OSError, ValueError) as e:
+            errors.append(f"{os.path.basename(self.manual.path or '')}: {e}")
+            manual = {}
+        sids = {s.sid for s in self.services}
+        for sid, evs in manual.items():
+            if sid not in sids:
+                continue
+            spans = [(e["start"], e["start"] + dt.timedelta(seconds=e["duration"])) for e in evs]
+            by_sid[sid] = [e for e in by_sid.get(sid, []) if not _overlaps(e, spans)] + evs
         result = {sid: _finish(evs, self.days) for sid, evs in by_sid.items()}
-        digest = hashlib.sha1(repr(sorted((k, [(e["event_id"], e["start"], e["duration"], e.get("title")) for e in v])
-                                          for k, v in result.items())).encode()).hexdigest()
+        digest = hashlib.sha1(repr(sorted((k, [(e["event_id"], e["start"], e["duration"], e.get("title"),
+                                                e.get("subtitle"), e.get("description"), e.get("content"))
+                                               for e in v]) for k, v in result.items())).encode()).hexdigest()
         with self.lock:
             self._events = result
+            self.sources, self.channels, self.matches = sources, channels, matches
+            self.errors = errors
+            self.loaded_at = dt.datetime.now(UTC)
         changed = digest != self._digest
         self._digest = digest
         if changed:
