@@ -6,13 +6,14 @@
 # (--network host: apt reaches the mirrors even on a daemon running with "iptables": false)
 FROM debian:trixie-slim
 
-# the package named in releases/LATEST (the last published version)
+# the package named in releases/LATEST (the last published version); ca-certificates: the HTTPS sources
+# and guides (only recommended by the libraries, and the install leaves out the recommended packages)
 COPY releases/ /tmp/releases/
 RUN set -eu; \
     export DEBIAN_FRONTEND=noninteractive; \
     deb="/tmp/releases/$(cat /tmp/releases/LATEST)"; \
     apt-get update --error-on=any; \
-    apt-get install -y --no-install-recommends "$deb" tini; \
+    apt-get install -y --no-install-recommends "$deb" tini ca-certificates; \
     rm -rf /var/lib/apt/lists/* /tmp/releases
 
 # the configuration the package installs, kept as the model of a first start:
