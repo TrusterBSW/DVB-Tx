@@ -30,7 +30,8 @@ GET  /api/mux/<n>.m3u?program=<sid>   playlist opening that stream in VLC on one
 POST /api/gpu/learn          learn the adapters again (in the background)
 GET    /api/channels                    the channels (number, service_id, name, source, backup, ...)
 POST   /api/channels                    add one: {"name", "source", "carrier"?, "lcn"?, "sid"?, "backup"?, options}
-PATCH  /api/channels/<channel>          change it: {"name"?, "lcn"?, "swap"?, "source"?, "backup"?, options}
+PATCH  /api/channels/<channel>          change it: {"name"?, "lcn"?, "swap"?, "carrier"? (moved), "force"?, "source"?,
+                                         "backup"?, options}
 DELETE /api/channels/<channel>          remove it
   <channel>: number (LCN), service_id (0x0101) or name (URL-encoded). The changes are applied
   at once to that channel only, and written to the configuration file. Answer: {"ok", "sid",

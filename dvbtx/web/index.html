@@ -157,7 +157,7 @@ textarea.eg-urls { width: 100%; font: 12.5px ui-monospace, monospace; padding: 6
 <dialog id="chdlg">
   <form method="dialog" onsubmit="return chSubmit(event)">
     <h3 id="ch_title">Chaîne</h3>
-    <div id="ch_carrier_row"><label for="ch_carrier">Multiplex</label><select id="ch_carrier"></select></div>
+    <div id="ch_carrier_row"><label for="ch_carrier">Multiplex</label><select id="ch_carrier"></select><div class="hint" id="ch_carrier_hint">un autre multiplex : la chaîne y est déplacée avec son numéro, son service_id, ses sources et ses réglages ; une chaîne copiée garde sa source en marche, une chaîne réencodée redémarre son encodeur ; refusé si la place manque pour son débit</div></div>
     <label for="ch_name">Nom</label><input id="ch_name" type="text" maxlength="60" required>
     <label for="ch_lcn">Numéro (LCN)</label><input id="ch_lcn" type="number" min="1" max="1023" placeholder="le premier libre">
     <div id="ch_swap_row" class="hint"><label style="display:inline;color:inherit"><input id="ch_swap" type="checkbox"> si le numéro est pris, échanger avec cette chaîne</label></div>
@@ -815,6 +815,7 @@ function report(r) {
     return true;
   }
   const W = { added: (d) => `${d.name} ajoutée`, recreated: (d) => `${d.name} recréée`, removed: (d) => `${d.name} supprimée`,
+    moved: (d) => `${d.name} déplacée : ${d.from} → ${d.to}`,
     name: (d) => `Nouveau nom : ${d.from} → ${d.to}`, number: (d) => `${d.name} : numéro ${d.from} → ${d.to}`,
     source: (d) => `${d.name} : nouvelle source ${[].concat(d.to).join(", puis ")}`, backup: (d) => `${d.name} : secours ${d.to || "aucun"}`,
     si: (d) => `${d.name} : informations de service` };
@@ -831,11 +832,12 @@ function svcBySid(sid) {
 function chOpen(mode, c, sv) {
   const srcs = sv ? (sv.sources || [sv.source]).join("\n") : "";
   const cache = sv && sv.buffer_ms !== "auto" && sv.buffer_ms != null ? String(sv.buffer_ms) : "";
-  chMode = { mode, sid: sv ? sv.sid : null, before: sv ? { name: sv.name, lcn: sv.lcn, source: srcs, backup: sv.backup || "", cache } : null };
+  chMode = { mode, sid: sv ? sv.sid : null, before: sv ? { name: sv.name, lcn: sv.lcn, source: srcs, backup: sv.backup || "", cache, carrier: c.index } : null };
   $("#ch_title").textContent = mode === "add" ? "Ajouter une chaîne" : `Modifier ${sv.name}`;
   $("#ch_carrier").innerHTML = (last.carriers || []).map((x) => `<option value="${x.index}">${esc(x.name)}</option>`).join("");
   $("#ch_carrier").value = c.index;
-  $("#ch_carrier_row").style.display = mode === "add" && last.carriers.length > 1 ? "" : "none";
+  $("#ch_carrier_row").style.display = last.carriers.length > 1 ? "" : "none";
+  $("#ch_carrier_hint").style.display = mode === "add" ? "none" : "";
   $("#ch_swap_row").style.display = mode === "add" ? "none" : "";
   $("#ch_name").value = sv ? sv.name : "";
   $("#ch_lcn").value = sv ? sv.lcn : "";
@@ -887,8 +889,13 @@ async function chSubmit(ev) {
       if (Number($("#ch_prio").value) !== b.prio) body.priority = Number($("#ch_prio").value);
       if ($("#ch_weight").value !== b.weight) body.bitrate_weight = Number($("#ch_weight").value);
       if ($("#ch_maxbr").value !== String(b.maxbr)) body.max_bitrate = $("#ch_maxbr").value ? $("#ch_maxbr").value + "M" : null;
+      if (Number($("#ch_carrier").value) !== b.carrier) body.carrier = Number($("#ch_carrier").value);
       if (!Object.keys(body).length) { chdlg.close(); return false; }
       r = await api("PATCH", `/api/channels/${hex(chMode.sid)}?apply=0`, body);
+      // the other multiplex has not the room for its rate: moved anyway only if asked
+      if (!r.ok && body.carrier !== undefined && /does not fit/.test(r.error || "") &&
+          confirm(`${$("#ch_carrier").selectedOptions[0].text} n'a pas la place pour le débit de cette chaîne :\n${r.error}\n\nLa déplacer quand même ? Ce multiplex perdra des paquets tant qu'une de ses chaînes ne baisse pas (débit plus bas, réencodage).`))
+        r = await api("PATCH", `/api/channels/${hex(chMode.sid)}?apply=0`, Object.assign(body, { force: true }));
     }
   } finally { $("#ch_ok").disabled = false; }
   if (r.ok) { chdlg.close(); report(r); refresh(); } else { $("#ch_err").textContent = r.error; }
@@ -976,7 +983,7 @@ async function reloadSi() { const r = await api("POST", "/api/reload"); r.ok ? t
 // ---- the configuration file: radios, multiplexes, profiles; pending until applied
 let conf = null;
 const STDNAME = { dvbt: "DVB-T", dvbt2: "DVB-T2", dvbc: "DVB-C", dvbs: "DVB-S", dvbs2: "DVB-S2", ts: "TS" };
-const KEYNAME = { frequency: "fréquence", constellation: "constellation", code_rate: "rendement", guard: "intervalle de garde",
+const KEYNAME = { carrier: "multiplex", pid_base: "PID de base", frequency: "fréquence", constellation: "constellation", code_rate: "rendement", guard: "intervalle de garde",
   bandwidth: "largeur", mode: "mode", fft: "FFT", pilot: "pilotes", standard: "norme", gain: "gain", name: "nom", radio: "radio",
   symbol_rate: "débit symbole", source: "source", backup: "secours", lcn: "numéro", rate: "échantillonnage", center: "LO",
   driver: "pilote", args: "arguments", amp: "ampli", tsid: "TSID", extended: "porteuses étendues", modulation: "modulation",
@@ -984,6 +991,7 @@ const KEYNAME = { frequency: "fréquence", constellation: "constellation", code_
   country: "pays", timezone: "fuseau horaire", provider: "fournisseur", buffer_ms: "cache", sid: "service_id" };
 function fmtVal(k, v) {
   if (v == null) return "défaut";
+  if (k === "carrier" && typeof v === "number") { const c = ((last || {}).carriers || []).find((x) => x.index === v); return c ? c.name : `multiplex ${v + 1}`; }
   if ((k === "frequency" || k === "center") && typeof v === "number") return (v / 1e6) + " MHz";
   if ((k === "bandwidth") && typeof v === "number") return (v / 1e6) + " MHz";
   if (k === "rate" && typeof v === "number") return (v / 1e6) + " MS/s";

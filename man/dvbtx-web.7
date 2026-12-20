@@ -1,4 +1,4 @@
-.TH DVBTX-WEB 7 2026-12-20 "dvbtx 0.3.3" "dvbtx manual"
+.TH DVBTX-WEB 7 2026-12-20 "dvbtx 0.3.4" "dvbtx manual"
 .SH NAME
 dvbtx-web \- the dvbtx monitoring and control web page and its HTTP API
 .SH DESCRIPTION
@@ -381,8 +381,15 @@ when dvbtx restarts.
 .IR name \(rq):
 .TP
 .B Multiplex
-the multiplex of the new channel (shown when adding, with more than one
-multiplex).
+the multiplex of the channel (shown when there is more than one).
+When editing, another multiplex moves the channel there with its number,
+service_id, sources and settings: a copied channel keeps its source running, a
+re\-encoded one starts its encoder again.
+When that multiplex has not the room for the channel's rate, the page says so and
+asks whether to move it anyway (that multiplex then loses packets until a channel
+lowers its rate); see
+.BR dvbtx\-channel (1),
+.BR move .
 .TP
 .B Nom
 the name, 1 to 60 characters, no quotes or backslashes.
@@ -1037,10 +1044,12 @@ Body: any of
 to exchange numbers with the channel that has it),
 .BR source ,
 .B backup
-("", false or null: none) and service options (null removes one).
-.B sid
-and
+("", false or null: none) and service options (null removes one);
 .B carrier
+(index or name) moves it to that multiplex, refused (400, \(lqdoes not fit\(rq) when that
+multiplex has not the room for its rate unless
+\fB"force":true\fP.
+.B sid
 cannot be changed: remove the channel and add it again.
 .TP
 .BI "DELETE /api/channels/" channel

@@ -205,6 +205,39 @@ def remove(cfg, plan, ref):
     return new, _build(new), s.sid
 
 
+def move(cfg, plan, ref, carrier):
+    """New configuration with a channel in another multiplex: the same name, number, service_id, sources
+    and settings, at the end of that multiplex; its PIDs kept unless a channel there uses them (then the
+    first free range). Returns (cfg, plan, sid, removed): removed = (carrier, position) it left."""
+    s = find(plan, ref)
+    car = find_carrier(plan, carrier)
+    if car.index == s.carrier.index:
+        raise ChannelError(f"{s.name} is already in {car.name}")
+    new = copy.deepcopy(cfg)
+    _pin_all(new, plan)
+    raw = new["carrier"][s.carrier.index]["service"].pop(s.local_index)
+    if any(not (raw["pid_base"] + 32 <= u.pid_base or u.pid_base + 32 <= raw["pid_base"]) for u in car.services):
+        raw["pid_base"] = _free_pid_base(car)
+    new["carrier"][car.index].setdefault("service", []).append(raw)
+    return new, _build(new), s.sid, (s.carrier.index, s.local_index)
+
+
+def move_and_update(cfg, plan, ref, changes, allow_exec=True):
+    """changes with "carrier" (another multiplex): the move, then the other changes ("force" ignored here).
+    Returns (cfg, plan, sid, removed)."""
+    changes = dict(changes)
+    target = changes.pop("carrier", None)
+    changes.pop("force", None)
+    s = find(plan, ref)
+    removed = None
+    if target not in (None, "") and find_carrier(plan, target).index != s.carrier.index:
+        cfg, plan, _, removed = move(cfg, plan, ref, target)
+        ref = f"0x{s.sid:04X}"
+    if changes or removed is None:
+        cfg, plan, _ = update(cfg, plan, ref, changes, allow_exec)
+    return cfg, plan, s.sid, removed
+
+
 def update(cfg, plan, ref, changes, allow_exec=True):
     """changes: name, lcn (swap=True gives the old number to the channel that had it), source, backup
     ("" or false: none), and service options (None removes one). Returns (cfg, plan, sid)."""
@@ -230,8 +263,10 @@ def update(cfg, plan, ref, changes, allow_exec=True):
             raw["source"] = _check_sources(v, allow_exec)
         elif k == "backup":
             raw["backup"] = _check_source(v, allow_exec) if v not in ("", None, False) else False
-        elif k in ("sid", "carrier"):
-            raise ChannelError(f"{k} cannot be changed: remove the channel and add it again")
+        elif k == "sid":
+            raise ChannelError("sid cannot be changed: remove the channel and add it again")
+        elif k == "carrier":
+            raise ChannelError("internal: a move is not an update (channels.move)")
         elif v is None:
             raw.pop(k, None)
         else:

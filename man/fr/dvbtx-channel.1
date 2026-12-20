@@ -1,9 +1,9 @@
 '\" t
 .\" -*- coding: UTF-8 -*-
 .nr HY 0
-.TH DVBTX-CHANNEL 1 2026-12-20 "dvbtx 0.3.3" "manuel dvbtx"
+.TH DVBTX-CHANNEL 1 2026-12-20 "dvbtx 0.3.4" "manuel dvbtx"
 .SH NOM
-dvbtx\-channel \- lister, ajouter, supprimer, renommer, renuméroter les chaînes et changer leur source pendant que dvbtx est à l'antenne
+dvbtx\-channel \- lister, ajouter, supprimer, renommer, renuméroter, déplacer les chaînes et changer leur source pendant que dvbtx est à l'antenne
 .SH SYNOPSIS
 .EX
 dvbtx channel [\-c FICHIER] [\-\-url URL] [\-\-token JETON] [\-\-offline] COMMANDE ...
@@ -14,6 +14,7 @@ dvbtx channel add NOM SOURCE... [\-\-number N] [\-\-mux MUX] [\-\-sid SID] [\-\-
 dvbtx channel remove CHAÎNE
 dvbtx channel rename CHAÎNE NOUVEAU_NOM
 dvbtx channel renumber CHAÎNE NUMÉRO [\-\-swap]
+dvbtx channel move CHAÎNE MUX [\-\-force]
 dvbtx channel source CHAÎNE SOURCE... [\-\-backup SRC | \-\-no\-backup] [\-\-cache MS|auto] [\-\-option CLÉ=VALEUR]...
 dvbtx channel set CHAÎNE CLÉ=VALEUR...
 .EE
@@ -55,6 +56,9 @@ T}
 \fBrenumber\fR@T{
 logical_channel_descriptor de la NIT (la plupart des téléviseurs ne réordonnent les chaînes qu'à une nouvelle recherche)
 T}
+\fBmove\fR@T{
+sort de la PAT, de la SDT et de la NIT de son multiplex, entre dans celles de l'autre (le téléviseur l'y trouve à sa prochaine recherche des chaînes)\~; une chaîne copiée garde sa source en marche (mesuré\~: à l'antenne dans l'autre multiplex en 1 à 2 s), une chaîne réencodée redémarre son encodeur pour sa part de l'autre multiplex (son flux de secours est diffusé entre-temps)
+T}
 \fBsource\fR@T{
 \fBsans coupure\fR\~: la nouvelle source démarre à côté de l'ancienne\~; la chaîne bascule sur elle sur une image clé vidéo à émettre à ce moment (ou, sans vidéo, dès qu'elle a des données à émettre), l'ancienne source est diffusée jusque-là (15 s au plus, ensuite la chaîne continue comme d'habitude\~: son flux de secours si la nouvelle source ne vient pas)
 T}
@@ -66,8 +70,7 @@ tout autre réglage de la chaîne\~: un réglage de la source (\fBytdlp_format\f
 T}
 .TE
 .PP
-Le service_id et le multiplex d'une chaîne ne peuvent pas être changés\~: supprimez-la et ajoutez-la de
-nouveau.
+Le service_id d'une chaîne ne peut pas être changé\~: supprimez-la et ajoutez-la de nouveau.
 .SS Plusieurs sources, par ordre de préférence
 .PP
 Plusieurs \fBSOURCE\fR (une liste TOML dans le fichier\~: \fBsource = ["first", "second", ...]\fR, une par
@@ -149,6 +152,16 @@ de 1 à 60 caractères, sans guillemets ni barres obliques inverses.
 \fBrenumber CHAÎNE NUMÉRO [\-\-swap]\fR
 refusé si le numéro est pris, sauf avec \fB\-\-swap\fR\~: l'autre chaîne reçoit alors l'ancien numéro.
 .TP
+\fBmove CHAÎNE MUX [\-\-force]\fR
+déplace la chaîne dans un autre multiplex (\fBMUX\fR\~: son numéro d'ordre à partir de 0, ou son nom), avec
+son numéro, son service_id, ses sources et ses réglages\~; ses PID restent les mêmes sauf si une chaîne de
+ce multiplex les utilise (alors la première plage libre). Refusé quand ce multiplex n'a pas la place pour
+le débit de la chaîne (le plus grand de ce qu'elle émet et de ce que sa source livre, comparé à ce que le
+multiplex laisse libre, 3 % gardés), sauf avec \fB\-\-force\fR (ce multiplex perd alors des paquets tant
+qu'une chaîne ne baisse pas son débit)\~; pas vérifié pour une chaîne réencodée, dont le débit suit la
+place de son multiplex. Dans le fichier, son bloc \fB[[carrier.service]]\fR est réécrit à la fin de l'autre
+multiplex (les commentaires à l'intérieur du bloc ne sont pas gardés).
+.TP
 \fBsource CHAÎNE SOURCE... [\-\-backup SRC | \-\-no\-backup] [\-\-cache MS|auto] [\-\-option CLÉ=VALEUR]...\fR
 diffuse une autre source (ou liste de sources) sur la chaîne sans la couper. \fB\-\-option\fR fixe les
 réglages de la chaîne qui vont avec la nouvelle source (\fBKEY=\fR sans rien en supprime un, par exemple
@@ -175,18 +188,20 @@ modifications, puis \fBsystemctl reload dvbtx\fR).
 .SH PAGE WEB ET API
 .PP
 La page web a un bouton \fB+ Ajouter une chaîne\fR par multiplex et des boutons \fBModifier\fR / \fB✕\fR par
-chaîne (nom, numéro avec échange, sources, cache, flux de secours)\~; le résultat de chaque modification
+chaîne (multiplex, nom, numéro avec échange, sources, cache, flux de secours)\~; le résultat de chaque modification
 est affiché, ainsi que le fait qu'elle a été écrite ou non dans le fichier.
 .PP
 .EX
 GET    /api/channels                  [{"lcn", "sid", "name", "source", "backup", "carrier", "on", ...}]
 POST   /api/channels                  {"name", "source", "carrier"?, "lcn"?, "sid"?, "backup"?, options...}
-PATCH  /api/channels/<channel>        {"name"?, "lcn"?, "swap"?, "source"?, "backup"?, "buffer_ms"?, options...}
+PATCH  /api/channels/<channel>        {"name"?, "lcn"?, "swap"?, "carrier"?, "force"?, "source"?, "backup"?,
+                                       "buffer_ms"?, options...}
 DELETE /api/channels/<channel>
 .EE
 .PP
 \fB<channel>\fR comme CHAÎNE plus haut, encodé en URL. \fB"source"\fR\~: une chaîne de caractères ou une
-liste (par ordre de préférence)\~; \fB"buffer_ms": null\fR revient à auto. \fB"backup": ""\fR (ou \fBfalse\fR)
+liste (par ordre de préférence)\~; \fB"carrier"\fR (numéro d'ordre ou nom)\~: déplacée dans ce multiplex,
+\fB"force": true\fR même sans la place (sinon 400 avec «\~does not fit\~» dans l'erreur)\~; \fB"buffer_ms": null\fR revient à auto. \fB"backup": ""\fR (ou \fBfalse\fR)
 supprime le flux de secours, une option mise à \fBnull\fR est supprimée. Réponse `{"ok": true, "sid", "changes": [text], "detail": [{"what", "name",
 "from", "to"}], "saved", "warning"?}\fB, ou \fR{"ok": false, "error"}` avec le statut 400 (403, 401, 415\~:
 voir plus bas).
@@ -228,6 +243,7 @@ dvbtx channel source "Seismic" twitch://dynamicearthcommunitylive \-\-cache 8000
 dvbtx channel rename 3 "France 24 FR"
 dvbtx channel renumber "France 24 FR" 1 \-\-swap
 dvbtx channel set 3 epg_id=France24.fr
+dvbtx channel move 3 "Mux 2"
 dvbtx channel remove 0x0103
 dvbtx channel \-\-offline \-c /etc/dvbtx/dvbtx.toml add "Mire" lavfi:smptehdbars && sudo systemctl reload dvbtx
 curl \-s \-X PATCH \-H 'Content\-Type: application/json' \-d '{"name": "Info"}' http://127.0.0.1:8080/api/channels/3

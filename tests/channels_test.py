@@ -161,6 +161,42 @@ def main():
         except ch.ChannelError as e:
             check(True, f"{what} refused ({e})")
 
+    # move to another multiplex: number, service_id, sources and settings kept; PIDs changed only if taken there
+    new, nplan, sid = ch.update(cfg, plan, "Trois", {"encode": {"video_bitrate": "3M"}})
+    ch.persist(path, cfg, new)
+    cfg, plan = load(path)
+    un, quatre = ch.find(plan, "Un"), ch.find(plan, "Quatre")
+    try:
+        ch.move(cfg, plan, "Un", "Mux A")
+        check(False, "move to its own multiplex refused")
+    except ch.ChannelError as e:
+        check("already" in str(e), f"move to its own multiplex refused ({e})")
+    new, nplan, sid, removed = ch.move(cfg, plan, "Un", "mux b")
+    ch.persist(path, cfg, new, removed)
+    cfg, plan = load(path)
+    m = ch.find(plan, "Un")
+    check(m.carrier.name == "Mux B" and (m.sid, m.lcn, m.source, m.backup) == (un.sid, un.lcn, un.source, un.backup),
+          f"moved: same service_id, number, source, backup ({m.carrier.name} {m.sid:#x} {m.lcn})")
+    check(m.pid_base != quatre.pid_base and un.pid_base == quatre.pid_base, f"its PIDs, taken there, changed "
+          f"({un.pid_base:#x} -> {m.pid_base:#x})")
+    text = open(path).read()
+    check(text.index('name = "Un"') > text.index("Mux B") and text.count('name = "Un"') == 1, "written under Mux B, once")
+    check([s.name for s in plan.carriers[0].services] == ["Trois", "Cinq HD"], f"the others of Mux A left as they were {[s.name for s in plan.carriers[0].services]}")
+    t = ch.find(plan, "Trois")
+    new, nplan, sid, removed = ch.move_and_update(cfg, plan, "Trois", {"carrier": 1, "name": "Trois HD", "force": True})
+    ch.persist(path, cfg, new, removed)
+    cfg, plan = load(path)
+    m = ch.find(plan, "Trois HD")
+    check(m.carrier.index == 1 and m.sources == t.sources and m.input.options["buffer_ms"] == 8000
+          and m.opts["encode"]["video_bitrate"] == "3M", "moved and renamed at once: its sources, cache, encoding kept")
+    new, nplan, sid, removed = ch.move(cfg, plan, "Un", 0)
+    ch.persist(path, cfg, new, removed)
+    cfg, plan = load(path)
+    check(ch.find(plan, "Un").carrier.index == 0 and ch.find(plan, "Un").pid_base == un.pid_base,
+          "moved back: its first PIDs free again there, kept")
+    new, nplan, sid, removed = ch.move_and_update(cfg, plan, "Un", {"carrier": 0, "name": "Un"})
+    check(removed is None, "the multiplex it is in: no move")
+
     # validation by the configuration builder
     for bad, what in (({"name": 'a"b', "source": "x.ts"}, "quote in a name"),
                       ({"name": "X", "source": "x.ts", "lcn": 9, "sid": 0x201}, "sid already used"),

@@ -1,7 +1,7 @@
 '\" t
-.TH DVBTX-CHANNEL 1 2026-12-20 "dvbtx 0.3.3" "dvbtx manual"
+.TH DVBTX-CHANNEL 1 2026-12-20 "dvbtx 0.3.4" "dvbtx manual"
 .SH NAME
-dvbtx\-channel \- list, add, remove, rename, renumber channels and change their source while dvbtx is on air
+dvbtx\-channel \- list, add, remove, rename, renumber, move channels and change their source while dvbtx is on air
 .SH SYNOPSIS
 .EX
 dvbtx channel [\-c FILE] [\-\-url URL] [\-\-token TOKEN] [\-\-offline] COMMAND ...
@@ -12,6 +12,7 @@ dvbtx channel add NAME SOURCE... [\-\-number N] [\-\-mux MUX] [\-\-sid SID] [\-\
 dvbtx channel remove CHANNEL
 dvbtx channel rename CHANNEL NEW_NAME
 dvbtx channel renumber CHANNEL NUMBER [\-\-swap]
+dvbtx channel move CHANNEL MUX [\-\-force]
 dvbtx channel source CHANNEL SOURCE... [\-\-backup SRC | \-\-no\-backup] [\-\-cache MS|auto] [\-\-option KEY=VALUE]...
 dvbtx channel set CHANNEL KEY=VALUE...
 .EE
@@ -52,6 +53,9 @@ T}
 \fBrenumber\fR@T{
 NIT logical_channel_descriptor (most TVs only reorder at a new channel scan)
 T}
+\fBmove\fR@T{
+out of the PAT, SDT, NIT of its multiplex, into those of the other one (the TV finds it there at its next channel scan); a copied channel keeps its source running (measured: on the air in the other multiplex within 1\-2 s), a re\-encoded one starts its encoder again for its share of the other multiplex (its backup plays meanwhile)
+T}
 \fBsource\fR@T{
 \fBno cut\fR: the new source starts beside the old one; the channel switches to it on a video key frame due at that moment (or, without video, as soon as it has data due), the old source plays until then (15 s at most, then the channel goes on as usual: its backup if the new source does not come)
 T}
@@ -63,7 +67,7 @@ any other service setting: a setting of the source (\fBytdlp_format\fR, \fBencod
 T}
 .TE
 .PP
-The service_id and the multiplex of a channel cannot be changed: remove it and add it again.
+The service_id of a channel cannot be changed: remove it and add it again.
 .SS Several sources, in order of preference
 .PP
 Several \fBSOURCE\fRs (a TOML list in the file: \fBsource = ["first", "second", ...]\fR, one per line on
@@ -139,6 +143,16 @@ removes the channel.
 \fBrenumber CHANNEL NUMBER [\-\-swap]\fR
 refused if the number is taken, unless \fB\-\-swap\fR: the other channel then gets the old number.
 .TP
+\fBmove CHANNEL MUX [\-\-force]\fR
+moves the channel to another multiplex (\fBMUX\fR: its index from 0, or its name), with its number,
+service_id, sources and settings; its PIDs stay the same unless a channel of that multiplex uses them
+(then the first free range). Refused when that multiplex has not the room for the channel's rate (the
+larger of what the channel sends and what its source delivers, against what the multiplex leaves free,
+3 % kept), unless \fB\-\-force\fR (that multiplex then loses packets until a channel lowers its rate);
+not checked for a re\-encoded channel, whose rate follows the room of its multiplex. In the file, its
+\fB[[carrier.service]]\fR block is written again at the end of the other multiplex (the comments inside
+the block are not kept).
+.TP
 \fBsource CHANNEL SOURCE... [\-\-backup SRC | \-\-no\-backup] [\-\-cache MS|auto] [\-\-option KEY=VALUE]...\fR
 plays another source (or list of sources) on the channel without cutting it. \fB\-\-option\fR sets the service settings
 that go with the new source (\fBKEY=\fR with nothing removes one, e.g. a \fBytdlp_format\fR that does not
@@ -165,18 +179,20 @@ edit the configuration file only, even if dvbtx is running (to prepare several c
 .SH WEB PAGE AND API
 .PP
 The web page has a \fB+ Ajouter une chaîne\fR button per multiplex and \fBModifier\fR / \fB✕\fR buttons
-per channel (name, number with swap, sources, cache, backup); the result of each change is shown, and
+per channel (multiplex, name, number with swap, sources, cache, backup); the result of each change is shown, and
 whether it was written to the file.
 .PP
 .EX
 GET    /api/channels                  [{"lcn", "sid", "name", "source", "backup", "carrier", "on", ...}]
 POST   /api/channels                  {"name", "source", "carrier"?, "lcn"?, "sid"?, "backup"?, options...}
-PATCH  /api/channels/<channel>        {"name"?, "lcn"?, "swap"?, "source"?, "backup"?, "buffer_ms"?, options...}
+PATCH  /api/channels/<channel>        {"name"?, "lcn"?, "swap"?, "carrier"?, "force"?, "source"?, "backup"?,
+                                       "buffer_ms"?, options...}
 DELETE /api/channels/<channel>
 .EE
 .PP
 \fB<channel>\fR as CHANNEL above, URL\-encoded. \fB"source"\fR: a string or a list (in order of
-preference); \fB"buffer_ms": null\fR back to auto. \fB"backup": ""\fR (or \fBfalse\fR) removes the backup, an option
+preference); \fB"carrier"\fR (index or name): moved there, \fB"force": true\fR even without the room
+(else 400 with "does not fit" in the error); \fB"buffer_ms": null\fR back to auto. \fB"backup": ""\fR (or \fBfalse\fR) removes the backup, an option
 set to \fBnull\fR is removed. Answer `{"ok": true, "sid", "changes": [text], "detail": [{"what", "name",
 "from", "to"}], "saved", "warning"?}\fB, or \fR{"ok": false, "error"}` with status 400 (403, 401, 415:
 see below).
@@ -217,6 +233,7 @@ dvbtx channel source "Seismic" twitch://dynamicearthcommunitylive \-\-cache 8000
 dvbtx channel rename 3 "France 24 FR"
 dvbtx channel renumber "France 24 FR" 1 \-\-swap
 dvbtx channel set 3 epg_id=France24.fr
+dvbtx channel move 3 "Mux 2"
 dvbtx channel remove 0x0103
 dvbtx channel \-\-offline \-c /etc/dvbtx/dvbtx.toml add "Mire" lavfi:smptehdbars && sudo systemctl reload dvbtx
 curl \-s \-X PATCH \-H 'Content\-Type: application/json' \-d '{"name": "Info"}' http://127.0.0.1:8080/api/channels/3

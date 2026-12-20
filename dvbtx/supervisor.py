@@ -1157,8 +1157,50 @@ class Supervisor:
         return dict(self._apply(new_cfg, new_plan, removed=(s.carrier.index, s.local_index)), sid=sid)
 
     def channel_update(self, ref, changes, allow_exec=False):
+        """changes; "carrier": moved to that multiplex (refused when it has not the room for the channel's
+        rate, unless "force")"""
+        if self._moving(ref, changes):
+            new_cfg, new_plan, sid, removed = chmod.move_and_update(self.cfg, self.plan, ref, changes, allow_exec)
+            return dict(self._apply(new_cfg, new_plan, removed=removed), sid=sid)
+        changes = {k: v for k, v in changes.items() if k not in ("carrier", "force")}
         new_cfg, new_plan, sid = chmod.update(self.cfg, self.plan, ref, changes, allow_exec)
         return dict(self._apply(new_cfg, new_plan), sid=sid)
+
+    def _moving(self, ref, changes):
+        """True when changes moves the channel (of what runs) to another multiplex, after checking that
+        multiplex has the room for it; a channel not on the air yet (added to the file only) is not checked"""
+        target = changes.get("carrier")
+        if target in (None, ""):
+            return False
+        car = chmod.find_carrier(self.plan, target)
+        try:
+            s = chmod.find(self.plan, ref)
+        except chmod.ChannelError:
+            return True
+        if car.index == s.carrier.index:
+            return False
+        if not changes.get("force"):
+            self._check_room(s, car)
+        return True
+
+    def _check_room(self, s, car):
+        """the channel's rate (the larger of what it sends and what its source delivers) against what the
+        multiplex leaves free (null packets), 3 % kept; not checked for a re-encoded channel (its rate
+        follows the room of its multiplex), nor without fresh statistics, nor for a multiplex not on air"""
+        st = self.stats
+        if not st or time.time() - self.stats_at > 10 or self._transcoded(s):
+            return
+        cars = {c["carrier"]: c for c in st.get("carriers", [])}
+        dst = cars.get(car.index)
+        if not dst or not dst.get("ts_rate"):
+            return
+        rate = max([x.get("rate") or 0 for c in cars.values() for x in c.get("services", []) if x["sid"] == s.sid]
+                   + [i.get("rate") or 0 for i in st.get("inputs", []) if s.input and i["index"] == s.input.index]
+                   + [0])
+        free = dst["ts_rate"] - (dst["rate"] - dst["null_rate"])
+        if rate * 1.03 > free:
+            raise chmod.ChannelError(f"{car.name} has {max(0, free) / 1e6:.2f} Mbit/s free, {s.name} takes "
+                                     f"{rate / 1e6:.2f} Mbit/s: it does not fit (force: move it anyway)")
 
     # ---------------------------------------------------------------- the configuration file edited from the web
     # page: every change is saved in the file at once, the transmitter follows when asked (apply_config)
@@ -1248,10 +1290,14 @@ class Supervisor:
                 svc = chmod.find(plan, ref)
                 removed = (svc.carrier.index, svc.local_index)
                 new, _, sid = chmod.remove(cfg, plan, ref)
+            elif move:
+                new, _, sid, removed = chmod.move_and_update(cfg, plan, ref, spec, allow_exec)
             else:
-                new, _, sid = chmod.update(cfg, plan, ref, spec, allow_exec)
+                new, _, sid = chmod.update(cfg, plan, ref, {k: v for k, v in spec.items() if k not in ("carrier", "force")},
+                                           allow_exec)
             res["sid"] = sid
             return new, removed
+        move = op == "update" and self._moving(ref, spec)
         return dict(self.draft().channels(fn), pending=True, **res)
 
     def apply_config(self):
@@ -1474,10 +1520,22 @@ class Supervisor:
             return inp
 
         for n in came:
-            primary_of(n)
-            n.backup_input = backup_of(n)
-            change("added" if n.sid not in old else "recreated", n.name,
-                   text=f"{n.name} added" if n.sid not in old else f"{n.name} re-created")
+            o = old.get(n.sid)
+            moved = o is not None and o.carrier.index != n.carrier.index
+            if moved and ing_key(o) == ing_key(n) and not self._transcoded(o):
+                # moved to another multiplex, copied as it is: its source goes on playing, only its
+                # service changes multiplex (a re-encoded one starts again: its rate is the new one's share)
+                n.input, n.source, n.active = o.input, o.source, o.active
+                n.input.service, n.input.name = n, n.name
+                n.backup_input = o.backup_input if n.backup == o.backup else backup_of(n)
+            else:
+                primary_of(n)
+                n.backup_input = backup_of(n)
+            if moved:
+                change("moved", n.name, o.carrier.name, n.carrier.name, f"{n.name} moved to {n.carrier.name}")
+            else:
+                change("added" if o is None else "recreated", n.name,
+                       text=f"{n.name} added" if o is None else f"{n.name} re-created")
         for o, n in kept:
             if ing_key(o) != ing_key(n):
                 if o.input.kind == "direct" and n.source == o.source:
@@ -1577,6 +1635,7 @@ class Supervisor:
                 n.carrier = car
         plan.services = list(new_plan.services)
         plan.inputs = sorted([i for i in plan.inputs if i.index in used] + added_inputs, key=lambda i: i.index)
+        self._pause_stopped()       # a channel moved to (or added to) a multiplex off the air: its source paused, and back
         old_cfg = self.cfg
         plan.cfg = self.cfg = new_cfg
         if self.store:

@@ -299,6 +299,8 @@ examples:
                        fails, back to a preferred one when it works again; all down: the backup clip)
   dvbtx channel rename 5 "France 24 HD"
   dvbtx channel renumber "France 24 HD" 2 --swap
+  dvbtx channel move 5 "Mux 2"   (same number, service_id, sources and settings; refused if Mux 2
+                       has not the room for its rate, unless --force)
   dvbtx channel remove 0x0105
 """
 
@@ -400,6 +402,8 @@ def _channel_request(a):
         changes = {"name": a.new_name}
     elif op == "renumber":
         changes = {"lcn": a.number, "swap": a.swap}
+    elif op == "move":
+        changes = {"carrier": a.mux, "force": a.force}
     elif op == "source":
         changes = dict(_options(a.option), source=_sources(a.source))
         if a.backup is not None:
@@ -412,7 +416,7 @@ def _channel_request(a):
         changes = _options(a.values)
         if not changes:
             sys.exit("error: give KEY=VALUE settings (KEY= removes one)")
-    return "PATCH", path, changes, lambda cfg, plan: chmod.update(cfg, plan, ref, changes) + (None,)
+    return "PATCH", path, changes, lambda cfg, plan: chmod.move_and_update(cfg, plan, ref, changes)
 
 
 def _print_result(res, where):
@@ -657,7 +661,7 @@ def main(argv=None):
     pw.add_argument("args", nargs="*", metavar="ARG", help="hook: start|stop and the unit name")
     pw.add_argument("-c", "--config", help="configuration file with the [power] settings "
                     "(default /etc/dvbtx/dvbtx.toml)")
-    ch = sub.add_parser("channel", aliases=["channels"], help="list, add, remove, rename, renumber channels, "
+    ch = sub.add_parser("channel", aliases=["channels"], help="list, add, remove, rename, renumber, move channels, "
                         "change their source (while running)", description=CHANNEL_HELP,
                         formatter_class=argparse.RawDescriptionHelpFormatter)
     def channel_common(p, dflt):
@@ -700,6 +704,12 @@ def main(argv=None):
     x.add_argument("channel")
     x.add_argument("number", type=int)
     x.add_argument("--swap", action="store_true", help="if the number is taken, give that channel the old number")
+    x = cs.add_parser("move", help="move a channel to another multiplex (same number, service_id, sources "
+                      "and settings; a copied channel keeps its source running)")
+    x.add_argument("channel")
+    x.add_argument("mux", help="the multiplex: its index (0, 1...) or its name")
+    x.add_argument("--force", action="store_true", help="move it even if that multiplex has not the room for "
+                   "its rate (it then loses packets: lower another channel, or re-encode)")
     x = cs.add_parser("source", help="play another source on a channel (no cut: the old one plays until the new "
                       "one delivers)")
     x.add_argument("channel")

@@ -1,6 +1,6 @@
 .\" -*- coding: UTF-8 -*-
 .nr HY 0
-.TH DVBTX-WEB 7 2026-12-20 "dvbtx 0.3.3" "manuel dvbtx"
+.TH DVBTX-WEB 7 2026-12-20 "dvbtx 0.3.4" "manuel dvbtx"
 .SH NOM
 dvbtx-web \- la page web de supervision et de commande de dvbtx et son API HTTP
 .SH DESCRIPTION
@@ -383,8 +383,15 @@ au redémarrage de dvbtx.
 .IR nom "\ »)\ :"
 .TP
 .B Multiplex
-le multiplex de la nouvelle chaîne (affiché à l'ajout, quand il y a plus d'un
-multiplex).
+le multiplex de la chaîne (affiché quand il y en a plus d'un).
+En modification, un autre multiplex y déplace la chaîne avec son numéro, son
+service_id, ses sources et ses réglages\ : une chaîne copiée garde sa source en marche, une
+chaîne réencodée redémarre son encodeur.
+Quand ce multiplex n'a pas la place pour le débit de la chaîne, la page le dit et
+demande s'il faut la déplacer quand même (ce multiplex perd alors des paquets tant qu'une
+chaîne ne baisse pas son débit)\ ; voir
+.BR dvbtx\-channel (1),
+.BR move .
 .TP
 .B Nom
 le nom, de 1 à 60 caractères, sans guillemets ni barres obliques inverses.
@@ -1041,11 +1048,13 @@ Corps\ : au choix
 pour échanger les numéros avec la chaîne qui l'a),
 .BR source ,
 .B backup
-("", false ou null\ : aucun) et les options de service (null en retire une).
-.B sid
-et
+("", false ou null\ : aucun) et les options de service (null en retire une)\ ;
 .B carrier
-ne peuvent pas être modifiés\ : supprimez la chaîne et ajoutez-la de nouveau.
+(numéro d'ordre ou nom) la déplace dans ce multiplex, refusé (400, «\ does not fit\ ») quand ce
+multiplex n'a pas la place pour son débit, sauf avec
+\fB"force":true\fP.
+.B sid
+ne peut pas être modifié\ : supprimez la chaîne et ajoutez-la de nouveau.
 .TP
 .BI "DELETE /api/channels/" chaîne
 supprime une chaîne\ ; pas de corps.

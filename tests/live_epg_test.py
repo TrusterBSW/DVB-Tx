@@ -165,7 +165,7 @@ frequency = 482_000_000
         check('epg_id = "autre.fr"' in open(cfgp).read(), "epg_id written in the file")
 
         # 3. programmes by hand
-        start = (base + dt.timedelta(hours=1, minutes=30)).strftime("%Y-%m-%dT%H:%M")      # now-ish, 90 min
+        start = (base + dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M")      # this hour, 90 min: on now whatever the minute
         r = api("POST", "/api/epg/manual", {"sid": sids["Alpha"], "title": "Direct saisi", "start": start, "duration": 90,
                                             "content": 0x20, "age": 12})
         check(r.get("ok") and r.get("id"), f"programme added: {r}")

@@ -75,8 +75,8 @@ curl -fsSL https://raw.githubusercontent.com/TrusterBSW/DVB-Tx/main/install.sh |
 Or by hand:
 
 ```bash
-wget https://github.com/TrusterBSW/DVB-Tx/raw/main/releases/dvbtx_0.3.3_amd64.deb
-sudo apt install ./dvbtx_0.3.3_amd64.deb
+wget https://github.com/TrusterBSW/DVB-Tx/raw/main/releases/dvbtx_0.3.4_amd64.deb
+sudo apt install ./dvbtx_0.3.4_amd64.deb
 sudo apt install streamlink yt-dlp      # optional: HLS without stalls, YouTube and Twitch sources
 ```
 
@@ -239,12 +239,14 @@ dvbtx channel add "France 24" https://example.org/live.m3u8 --number 3
 dvbtx channel source 3 "ytdlp:https://www.youtube.com/@France24_fr/live"
 dvbtx channel rename 3 "France 24 FR"
 dvbtx channel renumber "France 24 FR" 1 --swap
+dvbtx channel move "France 24 FR" "Mux 2"
 dvbtx channel remove 0x0103
 ```
 
 Only that channel is touched (the others lose no packet), and the file is updated (comments kept,
 numbers pinned so that nothing shifts). A change of source has no cut: the new one takes over on a
-key frame. `man dvbtx-channel`.
+key frame. `move` puts a channel in another multiplex with its number, service_id and settings (refused
+without the room for its rate, unless `--force`). `man dvbtx-channel`.
 
 ## Web page
 
