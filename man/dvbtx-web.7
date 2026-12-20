@@ -1,4 +1,4 @@
-.TH DVBTX-WEB 7 2026-12-20 "dvbtx 0.3.2" "dvbtx manual"
+.TH DVBTX-WEB 7 2026-12-20 "dvbtx 0.3.3" "dvbtx manual"
 .SH NAME
 dvbtx-web \- the dvbtx monitoring and control web page and its HTTP API
 .SH DESCRIPTION
@@ -565,7 +565,8 @@ The table of sources gives for each one its format, channels, programmes, the ti
 or its error (the last guide received stays in use).
 .TP
 .B Chaînes
-for each channel, the guide's channel whose programme it takes: \(lqauto\(rq (by its name), a
+for each channel, the guide's channel whose programme it takes: \(lqauto\(rq (by its name, else the closest one; shown with
+how close it is), a
 channel chosen in the list (the channel's
 .BR epg_id ,
 applied as by

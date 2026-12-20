@@ -1,6 +1,6 @@
 .\" -*- coding: UTF-8 -*-
 .nr HY 0
-.TH DVBTX.TOML 5 2026-12-20 "dvbtx 0.3.2" "manuel dvbtx"
+.TH DVBTX.TOML 5 2026-12-20 "dvbtx 0.3.3" "manuel dvbtx"
 .SH NOM
 dvbtx.toml \- fichier de configuration de l'émetteur DVB dvbtx
 .SH SYNOPSIS
@@ -217,7 +217,11 @@ et les fichiers XML d'EIT TSDuck sont chargés, puis relus lorsqu'ils changent (
 .BR "systemctl reload dvbtx" ).
 Une chaîne XMLTV est associée à la chaîne de même
 .BR epg_id ,
-sinon de même nom\~; une EIT TSDuck, à celle de même service_id.
+sinon de même nom, sinon du nom le plus proche\~: tous les mots d'un nom dans l'autre (une étiquette du
+fournisseur devant le nom, un mot en plus comme TV ou Cinéma, la casse, les accents, la ponctuation ne
+comptent pas), les mots rares du guide pesant plus que les courants (TV)\~; toujours une chaîne du guide
+qui a des programmes (un guide liste souvent une chaîne deux fois, dont une vide). Une EIT TSDuck est
+associée à la chaîne de même service_id.
 Le paquet utilise
 .IR /var/lib/dvbtx/epg .
 .TP
@@ -1378,7 +1382,10 @@ ou un nombre.
 visible_service_flag du LCN.
 .TP
 \fBepg_id\fR (chaîne\~; défaut "")
-Identifiant de chaîne XMLTV\~; vide\~: association par le nom.
+Identifiant de chaîne XMLTV\~; vide\~: association par le nom, sinon par le nom le plus proche (voir
+.BR [epg] )\~;
+.B "-"
+\~: aucune (programmes saisis seulement).
 .TP
 \fBencode\fR (booléen, "auto" ou table\~; défaut "auto")
 .BR true "\~:"

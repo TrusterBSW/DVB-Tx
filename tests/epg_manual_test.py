@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The programme guide of the Guide TV tab: programmes entered by hand (checks, repeats, the change of
 time in October), their place over the guide's programmes, the channels matched to an XMLTV guide (by
-epg_id, by name), a source parsed once while it does not change, and the [epg] settings applied
+epg_id, by name, by the closest name), a source parsed once while it does not change, and the [epg] settings applied
 without restarting the transmission."""
 import datetime as dt
 import os
@@ -124,6 +124,35 @@ try:
     check(False, "unknown programme")
 except epg.ManualError:
     check(True, "unknown programme refused")
+
+# the closest name: a provider's tag before the names, a word more in the guide, the empty twin of a channel
+# left out, a guide channel with programmes only, nothing rather than a channel that only looks alike
+g2 = os.path.join(tmp, "guide2")
+os.mkdir(g2)
+CH2 = [("CANAL+.fr", "CANAL+", 3), ("Canal+.fr", "Canal+", 0), ("CANAL+SPORT.fr", "CANAL+SPORT", 3),
+       ("Comedy.Central.fr", "Comedy Central", 3), ("Science.et.Vie.TV.fr", "Science et Vie TV", 3),
+       ("TCM.Cinéma.fr", "TCM Cinéma", 3), ("Ciné+.Frisson.fr", "Ciné+ Frisson", 3), ("Ciné+.Club.fr", "Ciné+ Club", 3),
+       ("Toute.l'Histoire.fr", "Toute l'Histoire", 3), ("Histoire.fr", "Histoire", 0), ("France.2.fr", "France 2", 3),
+       ("France.24.fr", "France 24", 3), ("BFM.TV.fr", "BFM TV", 3), ("TV5.Monde.fr", "TV5 Monde", 3),
+       ("Sport.TV.fr", "Sport TV", 3), ("LCI.fr", "LCI", 0)]
+with open(os.path.join(g2, "g2.xml"), "w") as f:
+    f.write("<tv>" + "".join(f'<channel id="{c}"><display-name>{n}</display-name></channel>' for c, n, _ in CH2)
+            + "".join(f'<programme start="{xt(base + dt.timedelta(hours=h))}" stop="{xt(base + dt.timedelta(hours=h + 1))}" '
+                      f'channel="{c}"><title>{n} {h}</title></programme>' for c, n, k in CH2 for h in range(k)) + "</tv>")
+want = {"BsTV CANAL+": ("CANAL+.fr", "close"), "BsT Comedy Central": ("Comedy.Central.fr", "close"),
+        "BsT science & vie": ("Science.et.Vie.TV.fr", "close"), "BsT TCM": ("TCM.Cinéma.fr", "close"),
+        "FR| France 2 HD": ("France.2.fr", "close"), "Ciné+ Frisson": ("Ciné+.Frisson.fr", "name"),
+        "Canal+": ("CANAL+.fr", "name"), "BsT Histoire TV": None, "LCI": None, "BsT": None}
+svc2 = [SimpleNamespace(sid=300 + i, name=n, epg_id="") for i, n in enumerate(want)]
+svc2.append(SimpleNamespace(sid=399, name="BsT Comedy Central", epg_id="-"))
+st2 = epg.EpgStore(g2, [], svc2, PARIS, 7, 3600, os.path.join(tmp, "m2.json"))
+st2.refresh(force=True)
+for s in svc2[:-1]:
+    m = st2.matches.get(s.sid)
+    check((m["id"], m["how"]) == want[s.name] if want[s.name] else m is None, f"closest name: {s.name} -> {m}")
+check(399 not in st2.matches, "epg_id '-': no guide even with a close name")
+check(st2.matches[300]["score"] == 1.0 and 0.5 <= st2.matches[303]["score"] < 1, "how close, shown on the page")
+check(len(st2.events(300)) == 3, "its programmes")
 
 # the [epg] settings: edited in the file, not a reason to restart the transmission
 cfgp = os.path.join(tmp, "dvbtx.toml")

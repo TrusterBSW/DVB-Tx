@@ -126,7 +126,7 @@ textarea.eg-urls { width: 100%; font: 12.5px ui-monospace, monospace; padding: 6
   </div>
   <div class="tab" data-tab="epg">
     <section><h2>Sources du guide</h2><div class="card" id="epgsrc"></div></section>
-    <section><h2>Chaînes</h2><div class="muted" style="font-size:12px;margin:-4px 0 8px">Chaque chaîne prend le programme d'une chaîne du guide : trouvée par son nom, ou choisie ici (enregistré et appliqué tout de suite, sans coupure). Les programmes saisis à la main passent avant ceux du guide.</div><div class="card scroll" id="epgch"></div></section>
+    <section><h2>Chaînes</h2><div class="muted" style="font-size:12px;margin:-4px 0 8px">Chaque chaîne prend le programme d'une chaîne du guide : trouvée par son nom, sinon par le nom le plus proche (une étiquette devant le nom, un mot en plus ou en moins ne gênent pas ; seulement une chaîne qui a des programmes), ou choisie ici (enregistré et appliqué tout de suite, sans coupure). Les programmes saisis à la main passent avant ceux du guide.</div><div class="card scroll" id="epgch"></div></section>
     <section><h2 class="row" style="justify-content:space-between;align-items:center"><span>Programme</span>
       <span class="row" style="gap:8px;text-transform:none;letter-spacing:0;font-weight:400">
         <select id="eg_ch" onchange="egDay()" style="font:inherit;font-size:13px;padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></select>
@@ -1340,11 +1340,14 @@ function egChannels() {
     eg.services.map((s) => {
       const known = !s.epg_id || s.epg_id === "-" || opts.some((o) => o[0] === s.epg_id);
       const sel = `<select onchange="egMatch(${s.sid}, this.value)"${eg.editable ? "" : " disabled"}>
-        <option value=""${!s.epg_id ? " selected" : ""}>auto : par le nom</option>
+        <option value=""${!s.epg_id ? " selected" : ""}>auto : par le nom, ou le plus proche</option>
         <option value="-"${s.epg_id === "-" ? " selected" : ""}>aucun (saisis seulement)</option>
         ${known ? "" : `<option value="${esc(s.epg_id)}" selected>${esc(s.epg_id)} (absente du guide)</option>`}
         ${opts.map(([id, l]) => `<option value="${esc(id)}"${s.epg_id === id ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
-      const mt = s.match ? (s.match.how === "name" ? `trouvée par le nom : ${esc(s.match.id)}` : s.match.how === "service_id" ? `EIT de ${esc(s.match.source)}` : `${esc(s.match.id)}`)
+      const gn = (id) => { const c = eg.channels.find((x) => x.id === id); return c && (c.names || [])[0] && c.names[0] !== id ? `${esc(c.names[0])} (${esc(id)})` : esc(id); };
+      const mt = s.match ? (s.match.how === "name" ? `trouvée par le nom : ${gn(s.match.id)}`
+          : s.match.how === "close" ? `nom le plus proche : ${gn(s.match.id)}${s.match.score < 1 ? ` <span title="part des mots en commun, les mots rares pesant plus (1 = mêmes mots)">· ${Math.round(s.match.score * 100)} %</span>` : ""}`
+          : s.match.how === "service_id" ? `EIT de ${esc(s.match.source)}` : `${esc(s.match.id)}`)
         : s.manual ? "programmes saisis seulement" : s.epg_id === "-" ? "" : '<span class="pill warning">sans guide</span>';
       return `<tr><td class="num">${s.lcn}</td><td><b>${esc(s.name)}</b><div class="muted" style="font-size:11.5px">${esc(s.carrier)}</div></td>
         <td>${sel}<div class="muted" style="font-size:11.5px">${mt}</div></td>

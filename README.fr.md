@@ -77,8 +77,8 @@ curl -fsSL https://raw.githubusercontent.com/TrusterBSW/DVB-Tx/main/install.sh |
 Ou à la main :
 
 ```bash
-wget https://github.com/TrusterBSW/DVB-Tx/raw/main/releases/dvbtx_0.3.2_amd64.deb
-sudo apt install ./dvbtx_0.3.2_amd64.deb
+wget https://github.com/TrusterBSW/DVB-Tx/raw/main/releases/dvbtx_0.3.3_amd64.deb
+sudo apt install ./dvbtx_0.3.3_amd64.deb
 sudo apt install streamlink yt-dlp      # facultatif : HLS sans blocage, sources YouTube et Twitch
 ```
 
@@ -214,7 +214,7 @@ days = 7
 [[carrier]]
   [[carrier.service]]
   name = "France 24"
-  epg_id = "France24.fr"                    # l'identifiant de la chaîne dans le XMLTV ; sans lui, par le nom
+  epg_id = "France24.fr"                    # l'identifiant de la chaîne dans le XMLTV ; sans lui, par le nom ou le plus proche
 ```
 
 Le paquet règle `dir` sur `/var/lib/dvbtx/epg` : un guide copié là (ou écrit par un autre service,

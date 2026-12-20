@@ -1,4 +1,4 @@
-.TH DVBTX.TOML 5 2026-12-20 "dvbtx 0.3.2" "dvbtx manual"
+.TH DVBTX.TOML 5 2026-12-20 "dvbtx 0.3.3" "dvbtx manual"
 .SH NAME
 dvbtx.toml \- configuration file of the dvbtx DVB transmitter
 .SH SYNOPSIS
@@ -213,7 +213,10 @@ and TSDuck EIT XML files are loaded, and re\-read when they change (checked ever
 .BR "systemctl reload dvbtx" ).
 XMLTV channels are matched to a service by its
 .BR epg_id ,
-else by name; TSDuck EIT by service_id.
+else by the same name, else by the closest name: all the words of one name in the other (a provider's tag
+before the name, a word more such as TV or Cin\('ema, the case, the accents, the punctuation do not
+matter), the rare words of the guide weighing more than the common ones (TV); always a guide channel
+that has programmes (a guide often lists a channel twice, one of them empty). TSDuck EIT by service_id.
 The package uses
 .IR /var/lib/dvbtx/epg .
 .TP
@@ -1360,7 +1363,10 @@ or a number.
 visible_service_flag of the LCN.
 .TP
 \fBepg_id\fR (string; default "")
-XMLTV channel id; empty: matched by name.
+XMLTV channel id; empty: matched by name, else by the closest name (see
+.BR [epg] );
+.B "-"
+: none (programmes entered by hand only).
 .TP
 \fBencode\fR (boolean, "auto" or table; default "auto")
 .BR true :

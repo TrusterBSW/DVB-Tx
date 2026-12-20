@@ -4,7 +4,7 @@ Architecture: @ARCH@
 Maintainer: BILLY Rémi <byhoster.association@gmail.com>
 Section: video
 Priority: optional
-Depends: python3 (>= 3.11), ffmpeg, tzdata, @DEPENDS@
+Depends: python3 (>= 3.11), ffmpeg, tzdata, ca-certificates, @DEPENDS@
 Recommends: @RECOMMENDS@
 Suggests: tsduck, hackrf, uhd-host, streamlink, yt-dlp, dvb-tools, avahi-utils
 Installed-Size: @SIZE@

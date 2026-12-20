@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -52,6 +53,48 @@ CATEGORIES = [(0x10, "Film"), (0x15, "Série"), (0x20, "Information"), (0x30, "D
 def _norm(s):
     s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", "", s)
+
+
+# words left out when names are compared: the joining words, the quality and country tags of the IPTV lists
+_NAME_NOISE = {"et", "and", "the", "la", "le", "les", "l", "de", "du", "des", "d",
+               "hd", "fhd", "uhd", "sd", "4k", "hevc", "fr"}
+
+
+def _words(s):
+    """the words of a channel name: no case, no accents, + read as "plus" (CANAL+), & as "et"."""
+    s = unicodedata.normalize("NFKD", (s or "").replace("+", " plus ").replace("&", " et "))
+    return frozenset(w for w in re.findall(r"[a-z0-9]+", s.encode("ascii", "ignore").decode().lower())
+                     if w not in _NAME_NOISE)
+
+
+def channel_words(cid, names):
+    """the word sets of a guide channel: those of its names and of its id (Comedy.Central.fr: comedy central)."""
+    sets = {_words(n) for n in names} | {_words(re.sub(r"\.[A-Za-z]{2,3}$", "", cid or "").replace(".", " "))}
+    return [w for w in sets if w]
+
+
+def closest_channel(name, candidates, df, total, minimum=0.5):
+    """The guide channel whose name is closest to a service's name. candidates: [(key, programmes, word
+    sets)], only channels that have programmes; df: in how many guide channels each word is; total: their
+    number. A candidate must have all the words of one name in the other (a provider's tag before the
+    name, a word more such as TV or Cinéma, the case, the accents, the punctuation do not matter); the
+    words of the service that no guide channel has (the provider's tag) are left out. Score: the weight
+    of the common words over that of all the words, each word weighed by its rarity in the guide (TV,
+    Cinéma weigh little, TCM much); the best one from `minimum` up, then the one with more programmes.
+    -> (key, score) or None"""
+    sig = frozenset(w for w in _words(name) if w in df)
+    if not sig:
+        return None
+    weight = lambda ws: sum(math.log(1 + total / df.get(w, 1)) for w in ws)      # noqa: E731
+    best = None
+    for key, count, sets in candidates:
+        for c in sets:
+            if not (c <= sig or sig <= c):
+                continue
+            score = weight(c & sig) / weight(c | sig)
+            if score >= minimum and (best is None or (score, count) > best[0]):
+                best = ((score, count), key)
+    return (best[1], round(best[0][0], 2)) if best else None
 
 
 def content_code(categories):
@@ -379,7 +422,7 @@ class EpgStore:
         self.errors = []
         self.sources = []                   # [{"source", "kind", "channels", "programmes", "error"}]
         self.channels = {}                  # XMLTV channel id -> {"names", "source", "programmes"}
-        self.matches = {}                   # sid -> {"id", "how", "source"}
+        self.matches = {}                   # sid -> {"id", "how", "source"} (how: epg_id, name, close, service_id)
         self.loaded_at = None
         self.reconfigure(directory, urls, days, url_refresh_s, manual)
 
@@ -459,7 +502,7 @@ class EpgStore:
         self._mtimes, self._day = snap, today
         errors = []
         by_sid, sources, channels, matches = {}, [], {}, {}
-        parsed = []
+        parsed, xml = [], []
         files = [p for p in snap if p != "\0manual"]
         for p in files:
             label = os.path.basename(p)
@@ -501,20 +544,46 @@ class EpgStore:
                             "fetched": self._url_cache[label][0] if kind == "url" else None})
             for cid, dn in chans.items():
                 channels.setdefault(cid, {"names": dn, "source": label, "programmes": len(progs.get(cid, []))})
+            xml.append((label, chans, progs))
+        # the guide channel of each service: its epg_id, else the same name (source after source), else
+        # the closest name among all the sources; always a channel that has programmes (a guide often
+        # lists the same channel twice, one of them empty)
+        for label, chans, progs in xml:
             names = {}
             for cid, dn in chans.items():
-                for n in dn:
-                    names.setdefault(_norm(n), cid)
+                if progs.get(cid):
+                    for n in dn:
+                        names.setdefault(_norm(n), cid)
             for s in self.services:
-                how = "epg_id" if s.epg_id in progs else None
+                if s.sid in matches:
+                    continue
+                how = "epg_id" if progs.get(s.epg_id) else None
                 cid = s.epg_id if how else None
                 if not cid and not s.epg_id:
                     cid, how = names.get(_norm(s.name)), "name"
-                    if cid not in progs:
-                        cid = s.name if s.name in progs else None
-                if cid and s.sid not in matches:
+                    if not cid and progs.get(s.name):
+                        cid = s.name
+                if cid:
                     matches[s.sid] = {"id": cid, "how": how, "source": label}
                     by_sid.setdefault(s.sid, []).extend(dict(e) for e in progs[cid])
+        pending = [s for s in self.services if s.sid not in matches and not s.epg_id]
+        if pending and xml:
+            df, cands, total = {}, [], 0
+            for label, chans, progs in xml:
+                for cid in set(chans) | set(progs):
+                    sets = channel_words(cid, chans.get(cid, []))
+                    total += 1
+                    for w in frozenset().union(*sets):
+                        df[w] = df.get(w, 0) + 1
+                    if progs.get(cid):
+                        cands.append(((label, cid), len(progs[cid]), sets))
+            progs_of = {label: progs for label, _, progs in xml}
+            for s in pending:
+                best = closest_channel(s.name, cands, df, total)
+                if best:
+                    (label, cid), score = best
+                    matches[s.sid] = {"id": cid, "how": "close", "score": score, "source": label}
+                    by_sid.setdefault(s.sid, []).extend(dict(e) for e in progs_of[label][cid])
         # the programmes entered by hand, in the place of what they overlap
         try:
             manual = manual_events(self.manual.load(), self.tz, dt.datetime.now(UTC), self.days)

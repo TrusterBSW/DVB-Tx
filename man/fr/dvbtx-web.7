@@ -1,6 +1,6 @@
 .\" -*- coding: UTF-8 -*-
 .nr HY 0
-.TH DVBTX-WEB 7 2026-12-20 "dvbtx 0.3.2" "manuel dvbtx"
+.TH DVBTX-WEB 7 2026-12-20 "dvbtx 0.3.3" "manuel dvbtx"
 .SH NOM
 dvbtx-web \- la page web de supervision et de commande de dvbtx et son API HTTP
 .SH DESCRIPTION
@@ -568,7 +568,8 @@ Le tableau des sources donne, pour chacune, son format, ses chaînes, ses progra
 téléchargement, ou son erreur (le dernier guide reçu reste utilisé).
 .TP
 .B Chaînes
-pour chaque chaîne, la chaîne du guide dont elle prend le programme\ : «\ auto\ » (par son nom),
+pour chaque chaîne, la chaîne du guide dont elle prend le programme\ : «\ auto\ » (par son nom, sinon le plus
+proche\ ; affiché avec sa proximité),
 une chaîne choisie dans la liste
 .RB ( epg_id
 de la chaîne, appliqué comme par
